@@ -1,0 +1,210 @@
+{
+  "native_base": "253c66565257a17f56d4b2ae57d8df56f0281635",
+  "format": "UTF-8 LF source diff",
+  "files": [
+    {
+      "path": "Makefile",
+      "sha256_normalized": "5ff45170c6a7e35d8c1f5a77ad708575f8c8bef1619dbddac753061a67a35cba"
+    },
+    {
+      "path": "include/b3asset/xr_driver_filter.h",
+      "sha256_normalized": "0333fd4827141fd0fce374a122f5dae57687959e968c14779ddcdc26f7699d73"
+    },
+    {
+      "path": "include/b3gfx/b3gfx.h",
+      "sha256_normalized": "92c19c979a4cb89f6fe969cfd352b41033e6cfa8b4d415282e1c3898055ba802"
+    },
+    {
+      "path": "include/b3gfx/stereo_projection.h",
+      "sha256_normalized": "61b89942c04b2f6d75171fdec56f025b5b22d04d0ec530af6f678bc9c5701ab7"
+    },
+    {
+      "path": "include/b3gfx/xr_frame.h",
+      "sha256_normalized": "b72886bd322655f7a53f0d06347afcf35be88931d9e7a04a8e4d16b6d5c6fda3"
+    },
+    {
+      "path": "include/b3gfx/xr_fsr_state.h",
+      "sha256_normalized": "50c5c93ef313ca018d886ea7fcc03f79ffff1b352ce0c88a29ab7ed3978505af"
+    },
+    {
+      "path": "include/b3gfx/xr_session.h",
+      "sha256_normalized": "d27d0c95492c718d51857ed0e8ccbb78b187d2d183f72545e2eeeda3cab5812f"
+    },
+    {
+      "path": "include/b3gfx/xr_upscale.h",
+      "sha256_normalized": "8f1e5800c2b0c1684edc55e63fdb0dcd96b5249f04e8c9dcca9a35207c84520c"
+    },
+    {
+      "path": "include/b3port/trigger_rumble.h",
+      "sha256_normalized": "ad83625d947f05db66abcd8aa8d3bcf3cd4fb4d85cd0f874dfdd8072a786df41"
+    },
+    {
+      "path": "include/b3report/uncaught.h",
+      "sha256_normalized": "ea9ead4f476a0c9eaccc9abe9a5a651e648a86e3a71aaafa05fe22e02d5a4312"
+    },
+    {
+      "path": "src/b3gfx/b3gfx_sdl.cpp",
+      "sha256_normalized": "6ca7f95398fe4b381b3aeb7319ff9a9c2c4f18179e5d13dbd6501057b8c5ecf4"
+    },
+    {
+      "path": "src/b3gfx/shaders/fsr1/ffx_a.h",
+      "sha256_normalized": "f60e2722fcd13989523b9164d776ab382b3692791767f3bf8bb19967f763f3fb"
+    },
+    {
+      "path": "src/b3gfx/shaders/fsr1/ffx_fsr1.h",
+      "sha256_normalized": "93c3922362ea7fc99cbcc698ca30c98de4f8c246d1fbb0b09e015ddef38ce3a5"
+    },
+    {
+      "path": "src/b3gfx/shaders/xr_easu.frag",
+      "sha256_normalized": "3f189403211c2a9ebded72c0c3545a2ea3e544d4920351bda748b2389c2bf3ea"
+    },
+    {
+      "path": "src/b3gfx/shaders/xr_rcas.frag",
+      "sha256_normalized": "30925e30ead1b65583aaca60cf30f40dba305afe6dba2b50cf61857e1dc94a0b"
+    },
+    {
+      "path": "src/b3gfx/xr_fsr_spv.h",
+      "sha256_normalized": "dc43cbf5dbeabdc2133996b08a46e2c4154e143bf4b60f43fb23252f33114704"
+    },
+    {
+      "path": "src/b3gfx/xr_present_spv.h",
+      "sha256_normalized": "534e62e2f26d32984d404263d946d04a86e5718c7eae88d452ca65dece6d2bb0"
+    },
+    {
+      "path": "src/b3gfx/xr_sdl.cpp",
+      "sha256_normalized": "fd548eeebd252f8983eb99e6f6382310d88001eeb670d27a07904c5cb13b979e"
+    },
+    {
+      "path": "src/b3gfx/xr_sdl.h",
+      "sha256_normalized": "5c5218dc19811736cd035d9c877d084d6f3e5828453611475cf89f27da58b964"
+    },
+    {
+      "path": "src/b3gfx/xr_session.cpp",
+      "sha256_normalized": "d867101767ac45ccbd0439dbcb375ddda9c8e2bbdb345fbe0d53da55e453f0cb"
+    },
+    {
+      "path": "src/b3replay/capture.cpp",
+      "sha256_normalized": "bb9b7d7de2cecfa9717e81527b06894ad0fe54378cffede488d934b9e5416947"
+    },
+    {
+      "path": "src/b3replay/capture.h",
+      "sha256_normalized": "47d27f91fd5a452bffb47df52a7635da09c9da38bd8882a6c760165ca9ff98fe"
+    },
+    {
+      "path": "src/b3replay/inproc.cpp",
+      "sha256_normalized": "21dd0f92149273c07c131ce72243fe54959653e0ba3661e1ac03c00fbc329155"
+    },
+    {
+      "path": "src/b3replay/live.cpp",
+      "sha256_normalized": "50397c189be46f45f5f5b04164a1b2e59e8a8341a2fe0f00e6c450b6a490bf20"
+    },
+    {
+      "path": "src/b3replay/live.h",
+      "sha256_normalized": "bdd978f770a87a059cc95ba58266e8e40b4de1856ab75d4b053d1a40e72f127f"
+    },
+    {
+      "path": "src/b3replay/main.cpp",
+      "sha256_normalized": "29534f63832cea8a70b611646b417704307e91d788b38907598498811faf347f"
+    },
+    {
+      "path": "src/b3replay/nativepad.cpp",
+      "sha256_normalized": "f7359d314a47cfe375a6d08f905bf4a4e67dad35adda7e2986656f200f66f0ca"
+    },
+    {
+      "path": "src/b3replay/nativepad.h",
+      "sha256_normalized": "30227159cb70d14d2bd1b67a37daa72242a986c05de1bd674f902c3bd14f683b"
+    },
+    {
+      "path": "src/b3replay/stereo_frame.cpp",
+      "sha256_normalized": "b75e11ce4fb4d6421df4b66104a626cd2101df8241a396237c389405a157bdb2"
+    },
+    {
+      "path": "src/b3replay/stereo_frame.h",
+      "sha256_normalized": "591bf12b3a9bfce0b9f5f2606d5f16a53676071e8de43723abff82a90d8203e1"
+    },
+    {
+      "path": "src/b3replay/view.cpp",
+      "sha256_normalized": "66ad2ef96c3c500741e5e04577955a02c096b2c08f89194a29a16f4678329432"
+    },
+    {
+      "path": "src/b3replay/view.h",
+      "sha256_normalized": "ecd3ee7bf8d4ce32357203d86741075b9a861b607697329fa011f215abd63255"
+    },
+    {
+      "path": "src/b3replay/xr_car_camera.h",
+      "sha256_normalized": "f95991ee36d329231f872c33e26a070150b8f2b53633c8c84aba07948c987f5b"
+    },
+    {
+      "path": "src/b3replay/xr_car_profiles.h",
+      "sha256_normalized": "58769c64c3125cd0cd7c9697130d3b514177cf27fe9764cbe6a80967503a421f"
+    },
+    {
+      "path": "src/b3replay/xr_hud.h",
+      "sha256_normalized": "4e4d6134c57c92dbacac819c1f438f60fb23da7ec4a2f97f966934662a09b7ea"
+    },
+    {
+      "path": "src/b3replay/xr_input.h",
+      "sha256_normalized": "40511e99c3bcfa39aa31917273d4d1e83f0d2b164d3c6e807d6f2f9825f58222"
+    },
+    {
+      "path": "src/b3replay/xr_mod_menu.h",
+      "sha256_normalized": "1502f650bd0c0d9236c6bd900996fe4a3716857a229cad9eb3fc5a1651bc622b"
+    },
+    {
+      "path": "src/b3replay/xr_navigation.h",
+      "sha256_normalized": "c1feaa6024acfc2f15e8cb13cd5d53780848293a003660d47d66e057ecda512b"
+    },
+    {
+      "path": "src/b3replay/xr_presentation.h",
+      "sha256_normalized": "39ea28ef4531e26d1060143621019e9b3d17f1fdc1494c134821f1ac71cfaff1"
+    },
+    {
+      "path": "src/b3replay/xr_wheel.h",
+      "sha256_normalized": "f309c4fb23bfed117d021b5c0af96627e06f027f74d4a888dc94053ad318a6ea"
+    },
+    {
+      "path": "src/b3view/carscene.cpp",
+      "sha256_normalized": "88b71073c2d9c4ffea02f956eb0536fadfc4f57a4beb0eda845f5e47f541df61"
+    },
+    {
+      "path": "src/b3view/carscene.h",
+      "sha256_normalized": "fcb6877dbf777c1c75e81315adc42e9af39b4fa9985a7a7687a23894b08ace1f"
+    },
+    {
+      "path": "src/b3view/crashscene.cpp",
+      "sha256_normalized": "010632566f6723cdb49fb0519948e7868e62a78b44134d642a8af9f5e06294c7"
+    },
+    {
+      "path": "src/b3view/xr_driver_profiles.h",
+      "sha256_normalized": "fb54eaf563581dd390e6e03a678eaf0f51f70d37ed44e0b873695dd232e1782d"
+    },
+    {
+      "path": "tests/test_stereo_frame.cpp",
+      "sha256_normalized": "916f82032aca45938156c7a5c7bf56d0a2d71e338f75ed556949a9a6ff0fedc5"
+    },
+    {
+      "path": "tests/test_xr_car_camera.cpp",
+      "sha256_normalized": "d57805578d155a6f9b7b818bfcfc67ac0d3c595985f4a8dde0062bf368a1604d"
+    },
+    {
+      "path": "tests/test_xr_hud.cpp",
+      "sha256_normalized": "52e5f56fa4748bd149634cfdb94f0084ee233b3c9996c7cdbfa56d8e9d151a07"
+    },
+    {
+      "path": "tests/test_xr_mod_menu.cpp",
+      "sha256_normalized": "799af9cd523403fff3785c320588858cb198c74f179caad39265cf38a6007c30"
+    },
+    {
+      "path": "tests/test_xr_session.cpp",
+      "sha256_normalized": "18239215efe90dde661f6a6622d0ab5f458993c01eb7efd6966d29612f33327d"
+    },
+    {
+      "path": "tests/test_xr_visibility.cpp",
+      "sha256_normalized": "8a751f39ae4a9b2dea3abc301e74f910bbb8cb0c874e5f5fcba0f48a300df7f7"
+    },
+    {
+      "path": "tools/render/verify_xr_sdl.py",
+      "sha256_normalized": "21eb480c3d0f2927d1a25f06852e67ab212f98e11618c801279691eb1afd55b8"
+    }
+  ]
+}

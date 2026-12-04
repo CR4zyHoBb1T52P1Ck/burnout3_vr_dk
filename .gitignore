@@ -1,0 +1,17 @@
+# Local builds, owned data and private diagnostics
+/build/
+/dist/
+/userdata/
+*.iso
+*.chd
+*.sav
+*.mkv
+*.mp4
+*.dmp
+*.log
+*.exe
+*.dll
+*.zip
+*.pending
+*.backup
+__pycache__/

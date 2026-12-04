@@ -1,0 +1,28 @@
+# Source and build provenance
+
+This repository contains a clean public overlay, not the private development history or generated retail game sources. Apply `patches/burnout3-native-vr.patch` to burnout3-native at exactly `253c66565257a17f56d4b2ae57d8df56f0281635`. The patch contains renderer/port changes, shaders and foundation CPU cases. One foundation HUD test output path is made relative to its test working directory. `SOURCE-MANIFEST.json` pins normalized UTF-8/LF patched files. Native bridge/gameplay source was unchanged from that upstream version in the tested host.
+
+SDL is `ac226f443d79aac0e02ce34d9ca3bfcf044a582a`, with `patches/SDL-OpenXR.patch`. Build a Windows x64 MinGW static SDL prefix with `SDL_GPU_OPENXR=ON`, Vulkan enabled, `SDL_STATIC=ON`, public SDL/OpenXR headers installed, and `lib/libSDL3.a`. Retain upstream notices and record the source/patch identity as `b3-xr-source.json` (`source_commit`, `patch_sha256`). Upstream SDL's own build instructions describe prerequisites. No dependency is fetched by our builder. Existing generated shader SPIR-V headers are included in the native patch.
+
+Use Python 3.11+ and a compatible x64 MinGW-w64 toolchain (the owner build used the upstream-pinned GCC toolchain; its SHA manifest is in the pinned native repository). Configure TEMP/TMP/TMPDIR, Python bytecode and supported build caches on your intended development drive before any build. Inspect free disk/RAM first. On the owner's machine all such work belongs on H:.
+
+```
+git -C <native-tree> checkout 253c66565257a17f56d4b2ae57d8df56f0281635
+git -C <native-tree> apply --check <this-repo>/patches/burnout3-native-vr.patch
+git -C <native-tree> apply <this-repo>/patches/burnout3-native-vr.patch
+python tools/build-renderer.py --native <native-tree> --sdl <patched-sdl-prefix> --mingw <mingw64> --output <new-build-folder>
+```
+
+The renderer-only script compiles the same translation-unit list and static link libraries as P9; it does not build or run the native game or copy game data. It needs 8 GiB available RAM and 20 GiB free. Version/date metadata differs for a public rebuild: bit-identical output is not promised. The release ships the original owner-tested P9 DLL, not an untested rebuild.
+
+Build the portable launcher with Windows PowerShell and installed .NET Framework 4.x C# compiler:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File launcher/Build.ps1 -Output <new-build-folder>
+```
+
+`launcher/Tests.cs` is a separate console-only test entry point compiled with `Model.cs`, System.Core and System.Web.Extensions. Arguments: extracted package folder, existing native executable, owned USA ISO, SteamVR folder. It checks read-only disc identity, integrity, safe arguments, cancellation, schema rejection and redirected output paths without starting GUI/game/GPU/XR. Use a disposable extracted package on the development drive: tests seed and mutate only that folder's test settings.
+
+P9's broader CPU/catalog review used owned-data fixtures and private review records; those retail fixtures and raw recordings are not published. The release profile catalog contains hashes/topology indices only. Its 67-profile coverage is separate from headset acceptance.
+
+One development HUD fallback path remains in the exact P9 renderer source. The public launcher always supplies B3_XR_HUD_LAYOUTS and all other supported data/cache/temp paths, so that fallback is not used. Do not start the DLL outside a correctly configured host environment. System SteamVR and graphics-driver stores retain their installed paths.

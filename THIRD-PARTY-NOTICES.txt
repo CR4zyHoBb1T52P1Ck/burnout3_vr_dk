@@ -1,0 +1,14 @@
+Burnout 3 VR DK 0.1.0-beta.1
+
+Original launcher/VR additions: project MIT LICENSE.
+Native renderer/port code: burnout3-native MIT (LICENSES/burnout3-native-MIT.txt).
+The separate upstream native executable and generated game sources are NOT bundled.
+SDL 3 with OpenXR changes: zlib license; SDL3-LICENSE.txt and embedded HIDAPI/yuv notices.
+Khronos OpenXR/Vulkan headers: MIT option; Khronos header/platform notices included.
+FidelityFX FSR1 1.0.2: AMD MIT notice FSR1-MIT.txt; unmodified headers remain in source patch.
+Compression/asset readers: zlib, libchdr (BSD), miniz (MIT), zstd (BSD), LZMA SDK (public domain).
+Audio decoder notices retained: dr_libs (public domain/MIT-0), minimp3 (CC0), stb_vorbis (public domain/MIT).
+MinGW-w64 runtime and winpthreads: MIT/BSD-style/public-domain notices.
+GCC libstdc++/libgcc: GPLv3 with GCC Runtime Library Exception. Complete COPYING and exception texts included.
+
+All referenced license texts are under LICENSES/. This project uses system fonts and Windows/.NET components without bundling them. No game assets, game logos, retail binaries or saves are licensed by the project's MIT grant.

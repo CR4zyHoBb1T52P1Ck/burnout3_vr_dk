@@ -1,0 +1,14 @@
+{
+  "status": "PASS",
+  "P9_source_files_verified": 540,
+  "renderer_sha256": "b39d0f35fdb00621398c8c590aa0a55e6cb8b28d12a765e0165e6839c1ae1ec8",
+  "portable_launcher_CPU_assertions": 108,
+  "ZIP_SHA256": "cb6dcc1f5b4a897df7efdaebddaaafae09fc7e506b64f9cc731a74d17862987f",
+  "ZIP_files": 40,
+  "internal_checksums_verified": true,
+  "source_patch_applied_and_normalized_hashes_checked": true,
+  "raw_game_data_saves_recordings_private_logs_included": false,
+  "game_GUI_GPU_headset_launched": false,
+  "native_host_bridge_changed": false,
+  "portable_launcher_headset_acceptance": false
+}

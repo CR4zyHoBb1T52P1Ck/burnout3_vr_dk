@@ -1,0 +1,20 @@
+{
+  "native": {
+    "repository": "https://github.com/u0rhs/burnout3-native",
+    "version": "v1.4.0",
+    "commit": "253c66565257a17f56d4b2ae57d8df56f0281635",
+    "bundled_executable": false
+  },
+  "sdl": {
+    "repository": "https://github.com/libsdl-org/SDL",
+    "commit": "ac226f443d79aac0e02ce34d9ca3bfcf044a582a",
+    "patch_sha256": "d3970009fa3d3820a2275b18e6b360dd9910e972545e3c5c2dc5cada18df35bb"
+  },
+  "fsr1": {
+    "repository": "https://github.com/GPUOpen-Effects/FidelityFX-FSR",
+    "commit": "a21ffb8f6c13233ba336352bdff293894c706575",
+    "version": "1.0.2"
+  },
+  "native_patch_sha256": "db37e19971fb31e8a5a8f30c40c875c7621fc272e425702c96b31a227867c0a2",
+  "game_data_included": false
+}
