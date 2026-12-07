@@ -1,13 +1,13 @@
-# Known issues / acceptance still needed
+# Known issues and evidence limits
 
-- Windows x64, Native 1.4.0, compatible owned USA ISO and SteamVR only in this first launcher. No bundled native executable, disc image or automatic dependency download.
-- Index is the tested headset. Steam Frame and other headsets/runtimes need acceptance.
-- Some movies, menus, photo/weather/split-screen and special scenes retain flat or fallback rendering. Stereo scene coverage is not universal.
-- 67 stock-car driver profiles have CPU/source coverage, including one explicit no-separate-driver case. Not every vehicle has a headset-approved seat preset. Per-car camera adjustment remains useful, especially for newly unlocked vehicles.
-- Signage, tokens, large score panels and rear view have improved, but broader event/car/view parity and rear-pass performance need more owner testing.
-- FSR1 is available but defaults to native rendering; alpha/buffer-retention follow-up work is not silently substituted into the accepted P9 binary. Compare in both eyes before relying on it.
-- Virtual wheel remains experimental and OFF. Physical steering wheels and haptic/motor support are later work.
-- New portable launcher: CPU/static preflight tested. Headset acceptance applies to the renderer through the earlier owner launcher, not a new public-package headset session.
-- Native host version cannot be proven from its filename/PE header alone. Select the explicitly supported upstream 1.4.0 host; unknown versions are unsupported.
-- SteamVR/display-driver global caches retain their installed locations; supported game/mod outputs are redirected into the extracted beta folder. Do not extract this package to a read-only folder.
-- If the renderer falls back to desktop after XR initialization fails, close the game yourself and review logs. The launcher does not force-stop it.
+- P21 Index gameplay is owner tested. The owner reported a successful P25 review session and approved this beta update on December 7, 2026. Full campaign/car/event/controller qualification is pending.
+- Camera/wheel mounts are per car. HUD layouts support Shared, Car, Race and Car + race scopes, retaining camera and element identity. Existing edits are inherited; new widgets/vehicles can require calibration. Same-route events and crash-junction identity need acceptance.
+- Source-based driver filtering covers 67 stock profiles; that is not headset acceptance for every cockpit.
+- Some scenes retain panel/fallback presentation. Cockpit surfaces and near clipping vary by car.
+- Rear-view rendering adds work; tune it and the runtime resolution/FSR settings to your system.
+- Physical wheels/G920, force feedback, DLSS and standalone are not active features in this package.
+- Steam Frame PCVR qualification is pending. Current reported headset evidence is Index.
+- The launcher is unsigned. Supply your own compatible USA ISO and native 1.4.0 host.
+- Compatibility with the upstream downloadable host follows the pinned/unchanged host interface; it is not a new headset test of that download.
+- Keep the game closed when editing/importing profiles in the launcher. Career progress is separate from VR calibration.
+- Installed SteamVR and display-driver global caches retain their own locations; supported project logs/caches/temp are redirected under the package userdata.

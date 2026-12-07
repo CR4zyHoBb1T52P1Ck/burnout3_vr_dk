@@ -1,3 +1,7 @@
+Current 0.2.0-beta.1 controls, Index driving, menu mapping and HUD editing: see [PLAYER-GUIDE.md](PLAYER-GUIDE.md#controls).
+
+Earlier gamepad reference:
+
 # Beta controls
 
 Original gamepad controls remain the first gameplay reference. Y cycles normal native cameras and our Hood/Driver views. The added menu uses the normal pause screen: pause, then Y. Up/Down selects, Left/Right adjusts, A chooses, B backs out, X defaults a supported selected value. Resume through the native pause controls.

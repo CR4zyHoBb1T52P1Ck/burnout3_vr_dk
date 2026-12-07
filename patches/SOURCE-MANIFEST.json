@@ -15,12 +15,24 @@
       "sha256_normalized": "92c19c979a4cb89f6fe969cfd352b41033e6cfa8b4d415282e1c3898055ba802"
     },
     {
+      "path": "include/b3gfx/borrowed_tail.h",
+      "sha256_normalized": "af9afcc7a7a5e81074760fc0afd7fd023899985b314960f2812e53cc47ef8a9e"
+    },
+    {
       "path": "include/b3gfx/stereo_projection.h",
       "sha256_normalized": "61b89942c04b2f6d75171fdec56f025b5b22d04d0ec530af6f678bc9c5701ab7"
     },
     {
+      "path": "include/b3gfx/xr_command_cache.h",
+      "sha256_normalized": "35b440aef419aa1217fa72eaf201843e03617fa28249157d9be3ad95f37befdf"
+    },
+    {
+      "path": "include/b3gfx/xr_cpu_timing.h",
+      "sha256_normalized": "17468a4db689cd0015707bf5078d655783d828eec84f040cfc00c1d240af6af5"
+    },
+    {
       "path": "include/b3gfx/xr_frame.h",
-      "sha256_normalized": "b72886bd322655f7a53f0d06347afcf35be88931d9e7a04a8e4d16b6d5c6fda3"
+      "sha256_normalized": "7bdecbeebb78de64632a011c8758cefa0d461b7db641412a2aec44811c67a869"
     },
     {
       "path": "include/b3gfx/xr_fsr_state.h",
@@ -29,6 +41,14 @@
     {
       "path": "include/b3gfx/xr_session.h",
       "sha256_normalized": "d27d0c95492c718d51857ed0e8ccbb78b187d2d183f72545e2eeeda3cab5812f"
+    },
+    {
+      "path": "include/b3gfx/xr_temporal.h",
+      "sha256_normalized": "80d8a42f33fbb9d499f5f437b67aa803d562e392d2b9c14ac73adcb3e8b30e79"
+    },
+    {
+      "path": "include/b3gfx/xr_temporal_context.h",
+      "sha256_normalized": "4aac2058ef36caa8c6649a2ac88627804417ab8c2b40a6b0282859c82e0dd322"
     },
     {
       "path": "include/b3gfx/xr_upscale.h",
@@ -44,7 +64,7 @@
     },
     {
       "path": "src/b3gfx/b3gfx_sdl.cpp",
-      "sha256_normalized": "6ca7f95398fe4b381b3aeb7319ff9a9c2c4f18179e5d13dbd6501057b8c5ecf4"
+      "sha256_normalized": "0433e1666dc51b367239e5e7ed6172425c2ac05056fe4e124c0de5ff3ef3a184"
     },
     {
       "path": "src/b3gfx/shaders/fsr1/ffx_a.h",
@@ -72,11 +92,11 @@
     },
     {
       "path": "src/b3gfx/xr_sdl.cpp",
-      "sha256_normalized": "fd548eeebd252f8983eb99e6f6382310d88001eeb670d27a07904c5cb13b979e"
+      "sha256_normalized": "48d581850803b5f1d8d8112a42d1c970df58cf52fe5615f74c2f6d4daa2236d8"
     },
     {
       "path": "src/b3gfx/xr_sdl.h",
-      "sha256_normalized": "5c5218dc19811736cd035d9c877d084d6f3e5828453611475cf89f27da58b964"
+      "sha256_normalized": "762e7d2dc883ee17a95f1d9beb2cc3862abe3002be6890384e1935a60067c914"
     },
     {
       "path": "src/b3gfx/xr_session.cpp",
@@ -96,7 +116,7 @@
     },
     {
       "path": "src/b3replay/live.cpp",
-      "sha256_normalized": "50397c189be46f45f5f5b04164a1b2e59e8a8341a2fe0f00e6c450b6a490bf20"
+      "sha256_normalized": "d7db670b8ad4a6e3d39af3eecbfbaf9a4418b52530f1038a0ea12a8fecc05289"
     },
     {
       "path": "src/b3replay/live.h",
@@ -108,27 +128,27 @@
     },
     {
       "path": "src/b3replay/nativepad.cpp",
-      "sha256_normalized": "f7359d314a47cfe375a6d08f905bf4a4e67dad35adda7e2986656f200f66f0ca"
+      "sha256_normalized": "8dd33f463494c358cd586c13703f3bd9630181a356988ab8424e5638df6979f5"
     },
     {
       "path": "src/b3replay/nativepad.h",
-      "sha256_normalized": "30227159cb70d14d2bd1b67a37daa72242a986c05de1bd674f902c3bd14f683b"
+      "sha256_normalized": "e04bbfca44ee2358a7ac8f49c4976f3e74d46b2cc503c3fee80fb7947c1ed7e7"
     },
     {
       "path": "src/b3replay/stereo_frame.cpp",
-      "sha256_normalized": "b75e11ce4fb4d6421df4b66104a626cd2101df8241a396237c389405a157bdb2"
+      "sha256_normalized": "c1bf475c69e79b263cbfea71733d1247559ecf419f512f5a277165855f61c731"
     },
     {
       "path": "src/b3replay/stereo_frame.h",
-      "sha256_normalized": "591bf12b3a9bfce0b9f5f2606d5f16a53676071e8de43723abff82a90d8203e1"
+      "sha256_normalized": "20189bc1c5be7262cd4d60dbc71ac99ca284c8b4e64169c0c026049acd1a55de"
     },
     {
       "path": "src/b3replay/view.cpp",
-      "sha256_normalized": "66ad2ef96c3c500741e5e04577955a02c096b2c08f89194a29a16f4678329432"
+      "sha256_normalized": "b81438d397f10e2e1662f7ddd874a5a183ca1ad5dde882dc4d64eee0b3d2e0dc"
     },
     {
       "path": "src/b3replay/view.h",
-      "sha256_normalized": "ecd3ee7bf8d4ce32357203d86741075b9a861b607697329fa011f215abd63255"
+      "sha256_normalized": "23c04f4b007fabd46400f3882294af1672a47fd5aee34a5679bfbc88fa375ceb"
     },
     {
       "path": "src/b3replay/xr_car_camera.h",
@@ -136,31 +156,63 @@
     },
     {
       "path": "src/b3replay/xr_car_profiles.h",
-      "sha256_normalized": "58769c64c3125cd0cd7c9697130d3b514177cf27fe9764cbe6a80967503a421f"
+      "sha256_normalized": "9b15fa5fb10c722fcf47e2a2a7e203f1d7d24a5ef9081e43bf10ecf439b8bdbf"
+    },
+    {
+      "path": "src/b3replay/xr_gameplay.h",
+      "sha256_normalized": "8635767bca3780f20e4c4a0308f4ecd7633ddac20a0bd0ca50c1ec1ea6b58789"
     },
     {
       "path": "src/b3replay/xr_hud.h",
-      "sha256_normalized": "4e4d6134c57c92dbacac819c1f438f60fb23da7ec4a2f97f966934662a09b7ea"
+      "sha256_normalized": "5042c28f788856bb51b97cf2fabc8dfc54cdfce435605766d495b5584ff9c815"
+    },
+    {
+      "path": "src/b3replay/xr_hud_preview.h",
+      "sha256_normalized": "8766916be5ee6b84ad6cd4f691d14b5e930d06949cd4142ff2736c5176f37edd"
+    },
+    {
+      "path": "src/b3replay/xr_hud_scope.h",
+      "sha256_normalized": "d9114b0c674988c58979f5cc999393f13e6e204e9613a566abf817bd82a59544"
     },
     {
       "path": "src/b3replay/xr_input.h",
-      "sha256_normalized": "40511e99c3bcfa39aa31917273d4d1e83f0d2b164d3c6e807d6f2f9825f58222"
+      "sha256_normalized": "3070c6a7dbcc836aab9447af82f41da4a37270ae2255a01b403c7f3035bc78f2"
     },
     {
       "path": "src/b3replay/xr_mod_menu.h",
-      "sha256_normalized": "1502f650bd0c0d9236c6bd900996fe4a3716857a229cad9eb3fc5a1651bc622b"
+      "sha256_normalized": "d9afc9d54b4ea859d587dbc6422fee08f14d1ebb20c515fe27d27a0f4850d7a6"
     },
     {
       "path": "src/b3replay/xr_navigation.h",
       "sha256_normalized": "c1feaa6024acfc2f15e8cb13cd5d53780848293a003660d47d66e057ecda512b"
     },
     {
+      "path": "src/b3replay/xr_placement_defaults.h",
+      "sha256_normalized": "0c215d19b7880f19e08746e347620b7046fbaea91f67ced792a1e391a782dc20"
+    },
+    {
       "path": "src/b3replay/xr_presentation.h",
       "sha256_normalized": "39ea28ef4531e26d1060143621019e9b3d17f1fdc1494c134821f1ac71cfaff1"
     },
     {
+      "path": "src/b3replay/xr_profile_path.h",
+      "sha256_normalized": "129eab7491cbc3a9eae51bbdbd7a4a268e9eba3346b464449bec929fc10448bf"
+    },
+    {
+      "path": "src/b3replay/xr_steering.h",
+      "sha256_normalized": "75ed8663439a400781209c9c683a02c0cd45ee0b67f45794f33e4df5aa6fc784"
+    },
+    {
+      "path": "src/b3replay/xr_steering_curve.h",
+      "sha256_normalized": "bfe11743d2703c665a21a7a3d306265fd28348360512c87a9b1cffb9920fe70f"
+    },
+    {
       "path": "src/b3replay/xr_wheel.h",
-      "sha256_normalized": "f309c4fb23bfed117d021b5c0af96627e06f027f74d4a888dc94053ad318a6ea"
+      "sha256_normalized": "0377392e666d43de321071fad8f59e84affeccee8290115c99692ce96596004e"
+    },
+    {
+      "path": "src/b3replay/xr_wheel_profiles.h",
+      "sha256_normalized": "ef7b24e08a3c051835dc82d2cfb77e116e366fb1229486cbded680150fd62c73"
     },
     {
       "path": "src/b3view/carscene.cpp",

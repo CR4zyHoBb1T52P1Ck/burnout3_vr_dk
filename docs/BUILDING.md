@@ -13,9 +13,9 @@ git -C <native-tree> apply <this-repo>/patches/burnout3-native-vr.patch
 python tools/build-renderer.py --native <native-tree> --sdl <patched-sdl-prefix> --mingw <mingw64> --output <new-build-folder>
 ```
 
-The renderer-only script compiles the same translation-unit list and static link libraries as P9; it does not build or run the native game or copy game data. It needs 8 GiB available RAM and 20 GiB free. Version/date metadata differs for a public rebuild: bit-identical output is not promised. The release ships the original owner-tested P9 DLL, not an untested rebuild.
+The renderer-only script compiles the verified 93-unit translation list and static link libraries used for P25; it does not build or run the native game or copy game data. It needs 8 GiB available RAM and 20 GiB free. Version/date metadata differs for a public rebuild: bit-identical output is not promised. The release ships the owner-reviewed P25 DLL, not an untested rebuild.
 
-Build the portable launcher with Windows PowerShell and installed .NET Framework 4.x C# compiler:
+Build the portable launcher with Windows PowerShell and installed .NET Framework 4.8 C# compiler:
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File launcher/Build.ps1 -Output <new-build-folder>
