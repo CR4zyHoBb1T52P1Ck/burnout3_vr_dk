@@ -1,6 +1,6 @@
-# Burnout 3 VR DK — 0.3.0-beta.1 — Controller and physical wheel update
+# Burnout 3 VR DK — 0.3.1-beta.1 — Guarded input and steering wheel acceptance
 
-Public Beta Update — G920 wheel/pedals, in-game setup and expanded controller profiles. Full campaign calibration remains in progress.
+Public Beta Update — guarded asynchronous input, G920 acceptance and presentation improvements. Full campaign calibration remains in progress.
 
 Thank you to everyone who supports this project: playing, testing, reporting issues, sharing feedback, watching the work, all helps keep it going and gives me the opportunity to share more fun new passion projects with you. This has quickly become something I can lose an evening playing around with and so I feel it's worth sharing. If you feel it's worth sharing. Please do. Your support makes continuing to build and rework the project all the more worthwhile.
 
@@ -12,15 +12,17 @@ This update brings forward the much-improved Index steering and gameplay work, m
 - Improved Index thumbstick/virtual-wheel steering handoff, grip behavior and response controls. One- and two-handed virtual steering are optional; a gamepad is still a complete way to play.
 - Core OpenXR interaction profiles for Index, Touch-style controllers, Vive wands, Microsoft motion controllers and a limited simple-controller fallback. These are compatibility bindings; Index is the owner-tested headset/controller combination. Other hardware needs qualification.
 - Optional Logitech G920 wheel/pedals, SDL and DirectInput discovery, in-game calibration/live-axis review, full hardware range capture and separate driving range, response/pedal tuning and editable Xbox-style buttons.
+- Guarded SDL asynchronous acquisition and an input owner thread move device scan/open/close/read work out of the native input mutex. Cached readers do not wait for driver reads; stale samples neutralize and fresh analog can recover.
 - Held fresh accelerator input can be accepted at the race start or after a camera/crash transition. Stale input, focus loss and actual menu/pause boundaries remain guarded; digital buttons require release across contexts.
 - Gas, brake, Boost/Impact Time, Crashbreaker and menu controls through the supported Index mapping. This candidate fixes native-menu Back and makes A confirm / B back on either Index controller. Gameplay face-button bindings retain their separate roles.
 - Per-car hood/seat positions and virtual-wheel mounts, with automatic saving when enabled and estimates for cars you have not adjusted yet.
 - Individual HUD elements: identify/select, show/hide, lock, position, scale and head/car anchoring. Layouts save by car, race, camera and HUD element. Choose Shared, This car, This race or This car + this race; existing edits remain the inherited fallback. Car/head anchors and seat fit are retained.
+- Rear-view dragging in the paused HUD editor, and car/head anchoring, placement, distance and optional frame-bar controls for supported race panels.
 - Driver/window visibility options, rear-view placement, course-sign/token visibility controls, large-panel distance and stereo presentation for supported scenes.
 - Desktop mirroring and optional per-eye FSR1 with a native-rendering fallback.
 - A portable launcher with common VR settings, named calibration profiles, import into a new profile, calibration backups, clearer preflight progress/cancellation, local diagnostics and project/support links, a sidebar, original racing artwork, local JPG/PNG backgrounds and saved dimming/text size.
 
-This update builds on the earlier public beta with the P32 driving/input work tested by the owner on Index and a Logitech G920. The owner won a race at steering gain 1.5; new calibrations and response resets now use that gain. Existing saved gain and calibration are preserved. Release-only fixes allow wheel settings on the chosen package drive. The new launcher borrows design lessons from our CTR release and Bulletstorm launcher while using original artwork and implementation. Separate rendering and hardware experiments are not silently included.
+This release includes the P36 guarded-input renderer tested by the owner on Index and Logitech G920. The owner reported successful held-pedal, camera/crash-transition and input-handoff checks. New calibrations retain steering gain 1.5; existing calibration and gain are preserved. This is owner acceptance on that setup, not proof for every driver/controller or a measured FPS improvement. The launcher retains the CTR/Bulletstorm design lessons and original artwork. Separate DLSS and new spatial-menu experiments are not included.
 
 ## Download and setup
 
@@ -61,7 +63,7 @@ Use the current Logitech driver, connect the powered wheel and pedals, and launc
 
 Default G920 preset: wheel steering; right pedal gas; brake pedal brake; A Boost/Impact Time or menu Confirm; B Crashbreaker or menu Back; X look back; Y camera/VR menu; Menu pause; View music/select; D-pad navigation; **left paddle brake/drift**, **right paddle Boost/Impact Time**. Menu/View alternate preset and individual button learning are available. Buttons can differ by driver/backend, so verify them in the in-game page. Force feedback stays off. No shifter is required.
 
-The wheel shares driving with gamepad and Index: deliberate native/Index steering can take priority; move the physical wheel to reclaim it. Fresh analog input may resume while already held; this is intentional for race starts. Actual pause/focus loss or invalid/disconnected samples suppress physical driving. A saved **Game-loop SDL polling** option permits diagnostic comparison; DirectInput remains window-polled. Do not switch input sources in a hazardous situation while checking an unfamiliar mapping.
+The wheel shares driving with gamepad and Index: deliberate native/Index steering can take priority; move the physical wheel to reclaim it. Fresh analog input may resume while already held; this is intentional for race starts. Actual pause/focus loss or invalid/disconnected samples suppress physical driving. Guarded input is on by default in the launcher's Physical Wheel page. **Guarded asynchronous input (next launch)** can be disabled for legacy comparison after closing the game yourself. In guarded mode both SDL device management and independent DirectInput reads use the background owner; **Game-loop cached input** only consumes snapshots. Backend faults or samples older than 100 ms neutralize input; returning fresh analog does not require releasing pedals. Recovered discrete buttons require release. A completed driver API read does not guarantee a new USB packet. Existing gamepad feedback remains on the window path, so not every possible window/backend stall is removed. Do not switch input sources in a hazardous situation while checking an unfamiliar mapping.
 
 Physical calibration is package-local in `userdata/wheel/g920.wheel` and `g920-control.txt`, shared across named VR profiles. Back up the **entire userdata folder** to keep career, camera/HUD/wheel placements, and physical calibration together. No personal calibration is shipped.
 
@@ -109,7 +111,7 @@ Build version, headset/refresh rate, car, track/event, camera, input method, rel
 
 ## Testing and limitations
 
-The owner completed extended Index gameplay and a successful G920 race on the P32 baseline. The release renderer passed **208 CPU cases / 1,822,442 checks**, with build/link and interface checks. The final default-gain and portable-path changes passed CPU checks but have not had a new headset run. Other headsets, every car/event, hardware combinations and full campaign calibration are not yet qualified. The bundled validation report records packaging checks.
+The accepted P36 renderer passed 222 CPU cases / 1,822,605 checks, with 81 exports unchanged. The public launcher passed 180 console backend checks, including guarded/legacy process plans and path relocation. The exported native and SDL patches were applied and checked against their exact pinned revisions. These checks complement the owner's Index/G920 gameplay report; they do not establish all-device, all-event or GPU performance acceptance.
 
 Not every vehicle, event, camera or headset has acceptance. Cockpit visibility, HUD defaults, rear-view cost and occasional hitches still need fine tuning. Defaults are starting points. Save your own placement and comfort settings, and keep a working backup when experimenting.
 

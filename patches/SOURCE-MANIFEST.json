@@ -124,7 +124,7 @@
     },
     {
       "path": "src/b3replay/live.cpp",
-      "sha256_normalized": "5d83cbcf50264f994515f1e50ef79f8df2c15f2fa2f3d25a6ce204bf13e0c926"
+      "sha256_normalized": "6a45c69956262d1de3677d259f2cacbfa0ca18335c83bec35569b3f3e1bfba1b"
     },
     {
       "path": "src/b3replay/live.h",
@@ -136,11 +136,11 @@
     },
     {
       "path": "src/b3replay/nativepad.cpp",
-      "sha256_normalized": "7f34cb2c21fed4aec20f955ffb377ebf9c3c94a1d3e49ff9538bdf96b15f8b73"
+      "sha256_normalized": "3a9fae569e0517f0df94e25f07a39002ab8ddf6842b02a5dcc1ee0c6e8d4e6f5"
     },
     {
       "path": "src/b3replay/nativepad.h",
-      "sha256_normalized": "b54a20353759c438e9e048eeb6b398c437ced43cbecb3df3174502750771d9f8"
+      "sha256_normalized": "be62976b18006a2e1a6b5311409b9e79cf98fe0e3335ac465381c62dea1dac90"
     },
     {
       "path": "src/b3replay/physical_wheel/calibration.h",
@@ -156,11 +156,27 @@
     },
     {
       "path": "src/b3replay/physical_wheel/dinput_device.h",
-      "sha256_normalized": "a3132747114058592fa968ba1ed58f34577c5c13f34e4d571e4f04cfdcdedc05"
+      "sha256_normalized": "63496aab686e7f47d83a7fe0d79a5606b47328c5934ff440bd7a19a6189b33bf"
     },
     {
       "path": "src/b3replay/physical_wheel/g920_policy.h",
       "sha256_normalized": "a1b42b89766ef825edf45f9ea187c960933fec8da7d70f986abce31ddff75a47"
+    },
+    {
+      "path": "src/b3replay/physical_wheel/guarded_input.h",
+      "sha256_normalized": "fca888d37f20f812da61e390742d2f63f2a93109fe56bdfd437af758290e7892"
+    },
+    {
+      "path": "src/b3replay/physical_wheel/guarded_owner.h",
+      "sha256_normalized": "468cf3824d4b7299eca39d240402dfecdc56e375875ee46080ca2fe1bf454eaf"
+    },
+    {
+      "path": "src/b3replay/physical_wheel/guarded_recovery.h",
+      "sha256_normalized": "90c9967bababfef010b12a22793882c9bc099f475d121e30c0233673960bfb70"
+    },
+    {
+      "path": "src/b3replay/physical_wheel/guarded_work_loop.h",
+      "sha256_normalized": "25324cf793c51c60be0601adf20b6918713c8975283344a334fe4807a20b7895"
     },
     {
       "path": "src/b3replay/physical_wheel/pnp_diagnostics.h",
@@ -175,16 +191,24 @@
       "sha256_normalized": "ffad087fd576858dec7e8843d028a7067a239c2d545b1e05b75f5e46b8f54f68"
     },
     {
+      "path": "src/b3replay/physical_wheel/read_clock.h",
+      "sha256_normalized": "f932b6a53f2bf9a4e1f59902bc032fcc68c0eb894cf24fc6eb21f2df6903a949"
+    },
+    {
       "path": "src/b3replay/physical_wheel/report.h",
       "sha256_normalized": "ca02909a04f15909e489cfa6cf34227e47932f68082978b36cfd7e8079048d5f"
     },
     {
       "path": "src/b3replay/physical_wheel/runtime.h",
-      "sha256_normalized": "56a52155e2f179d2b0745d75d114da27eb65be0350ea89eee3e961bfba0aded4"
+      "sha256_normalized": "fbf601beb88b22e1ac1ad0eccf332d3a94d73b532b94a8a9c83b21bba0780008"
     },
     {
       "path": "src/b3replay/physical_wheel/sdl_device.h",
       "sha256_normalized": "484ff326f48d4060fde983ccc4afd2aa984db4e1b736bc00ada08b9b7cdff1de"
+    },
+    {
+      "path": "src/b3replay/physical_wheel/try_cached_sample.h",
+      "sha256_normalized": "2fbee2b70f21541596e967e86da1760a0a0319af4169a88955720d816a31aa9d"
     },
     {
       "path": "src/b3replay/physical_wheel/wizard.h",
@@ -216,11 +240,11 @@
     },
     {
       "path": "src/b3replay/xr_gameplay.h",
-      "sha256_normalized": "a6fd8d9409df5ed4a9d3529629732613bc16dd92089b6ea81dbc2068227ce75e"
+      "sha256_normalized": "895624a0153f9b778ad7bcc33fbbbfcf64cc3f440e16167069f662de450f9585"
     },
     {
       "path": "src/b3replay/xr_hud.h",
-      "sha256_normalized": "5042c28f788856bb51b97cf2fabc8dfc54cdfce435605766d495b5584ff9c815"
+      "sha256_normalized": "67158ac00e36e19cb642ab1d171a9465dbd12d7da0c5f217d7728d87d2932cbf"
     },
     {
       "path": "src/b3replay/xr_hud_preview.h",
@@ -232,11 +256,11 @@
     },
     {
       "path": "src/b3replay/xr_input.h",
-      "sha256_normalized": "3070c6a7dbcc836aab9447af82f41da4a37270ae2255a01b403c7f3035bc78f2"
+      "sha256_normalized": "3bcb2a23dfd1362c6fc3e9fa23717e54cd4ec57483be740b84f78e455c7677bc"
     },
     {
       "path": "src/b3replay/xr_mod_menu.h",
-      "sha256_normalized": "d85e4b8ebbb4f3fd92a240d5adacc518622ad233f9ef565d03fed590ddc930c9"
+      "sha256_normalized": "db95917086bab13b5eec1e0fd85a8d6b16a03f469f9c8ceb14cbb592e05ea0cc"
     },
     {
       "path": "src/b3replay/xr_navigation.h",

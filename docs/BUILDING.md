@@ -2,7 +2,7 @@
 
 This repository contains a clean public overlay, not the private development history or generated retail game sources. Apply `patches/burnout3-native-vr.patch` to burnout3-native at exactly `253c66565257a17f56d4b2ae57d8df56f0281635`. The patch contains renderer/port changes, shaders and foundation CPU cases. One foundation HUD test output path is made relative to its test working directory. `SOURCE-MANIFEST.json` pins normalized UTF-8/LF patched files. Native bridge/gameplay source was unchanged from that upstream version in the tested host.
 
-SDL is `ac226f443d79aac0e02ce34d9ca3bfcf044a582a`, with `patches/SDL-OpenXR.patch`. Build a Windows x64 MinGW static SDL prefix with `SDL_GPU_OPENXR=ON`, Vulkan enabled, `SDL_STATIC=ON`, public SDL/OpenXR headers installed, and `lib/libSDL3.a`. Retain upstream notices and record the source/patch identity as `b3-xr-source.json` (`source_commit`, `patch_sha256`). Upstream SDL's own build instructions describe prerequisites. No dependency is fetched by our builder. Existing generated shader SPIR-V headers are included in the native patch.
+SDL is `ac226f443d79aac0e02ce34d9ca3bfcf044a582a`, with `patches/SDL-OpenXR.patch` (OpenXR repair plus guarded input timestamps). Build a Windows x64 MinGW static SDL prefix with `SDL_GPU_OPENXR=ON`, Vulkan enabled, `SDL_STATIC=ON`, public SDL/OpenXR headers installed, and `lib/libSDL3.a`. Retain upstream notices and record the source/patch identity as `b3-xr-source.json` (`source_commit`, `patch_sha256`). Upstream SDL's own build instructions describe prerequisites. No dependency is fetched by our builder. Existing generated shader SPIR-V headers are included in the native patch.
 
 Use Python 3.11+ and a compatible x64 MinGW-w64 toolchain (the owner build used the upstream-pinned GCC toolchain; its SHA manifest is in the pinned native repository). Configure TEMP/TMP/TMPDIR, Python bytecode and supported build caches on your intended development drive before any build. Inspect free disk/RAM first. On the owner's machine all such work belongs on H:.
 
@@ -13,7 +13,7 @@ git -C <native-tree> apply <this-repo>/patches/burnout3-native-vr.patch
 python tools/build-renderer.py --native <native-tree> --sdl <patched-sdl-prefix> --mingw <mingw64> --output <new-build-folder>
 ```
 
-The renderer-only script compiles the verified 93-unit translation list and static link libraries used for P33; it does not build or run the native game or copy game data. It needs 8 GiB available RAM and 20 GiB free. Version/date metadata differs for a public rebuild: bit-identical output is not promised. The release ships the P32-based release DLL with CPU-checked gain/portable-save fixes, not an untested rebuild.
+The renderer-only script compiles the verified 93-unit translation list and static link libraries used for P36; it does not build or run the native game or copy game data. It needs 8 GiB available RAM and 20 GiB free. Version/date metadata differs for a public rebuild: bit-identical output is not promised. The release ships the exact owner-accepted P36 renderer DLL; only the portable launcher version text was rebuilt.
 
 Build the portable launcher with Windows PowerShell and installed .NET Framework 4.8 C# compiler:
 

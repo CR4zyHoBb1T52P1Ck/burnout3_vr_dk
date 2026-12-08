@@ -1,0 +1,1 @@
+Native/per-eye FSR1 remains the active upscaling path. DLSS, temporal jitter and frame generation are not active release features. Per-eye DLSS and new spatial-menu interaction experiments remain separate development work.

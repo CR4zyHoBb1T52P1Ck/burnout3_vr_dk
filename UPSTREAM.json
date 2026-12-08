@@ -8,13 +8,14 @@
   "sdl": {
     "repository": "https://github.com/libsdl-org/SDL",
     "commit": "ac226f443d79aac0e02ce34d9ca3bfcf044a582a",
-    "patch_sha256": "d3970009fa3d3820a2275b18e6b360dd9910e972545e3c5c2dc5cada18df35bb"
+    "patch_sha256": "f47102f311476f75fca0cd15e70f265b8cb980ea2a275736ed277aeacde1e770",
+    "changes": "OpenXR repair plus completed-update/DirectInput successful-read timestamps"
   },
   "fsr1": {
     "repository": "https://github.com/GPUOpen-Effects/FidelityFX-FSR",
     "commit": "a21ffb8f6c13233ba336352bdff293894c706575",
     "version": "1.0.2"
   },
-  "native_patch_sha256": "92d0c3b56f3012ce993f4b7b63f5fb8922d0ecd8333189d9d704858fe16ad072",
+  "native_patch_sha256": "08697c433c6cd7e4395d2752e040fd1e4f0f776eea3e07aa70baa8a20cbdb771",
   "game_data_included": false
 }

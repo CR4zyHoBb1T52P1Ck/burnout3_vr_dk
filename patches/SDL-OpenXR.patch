@@ -37,3 +37,82 @@ index 16a9c96..39b90eb 100644
  
      SDL_DestroyProperties(renderer->props);
  
+diff --git a/src/joystick/SDL_joystick.c b/src/joystick/SDL_joystick.c
+--- a/src/joystick/SDL_joystick.c
++++ b/src/joystick/SDL_joystick.c
+@@ -1596,6 +1596,8 @@
+         }
+ 
+         joystick->driver->Update(joystick);
++        /* DK guarded cached-input heartbeat: completed backend update, not USB-packet proof. */
++        SDL_SetNumberProperty(SDL_GetJoystickProperties(joystick), "b3.input.update_ns", (Sint64)SDL_GetTicksNS());
+ 
+         if (joystick->delayed_guide_button) {
+             SDL_GamepadHandleDelayedGuideButton(joystick);
+diff --git a/src/joystick/windows/SDL_dinputjoystick.c b/src/joystick/windows/SDL_dinputjoystick.c
+--- a/src/joystick/windows/SDL_dinputjoystick.c
++++ b/src/joystick/windows/SDL_dinputjoystick.c
+@@ -688,6 +688,16 @@
+  * but instead should call SDL_PrivateJoystick*() to deliver events
+  * and update joystick device state.
+  */
++/* Burnout3 VR DK source-lab alteration: successful-read heartbeat for atomic
++ * nonblocking cached samples. No bindings, calibration, rumble or motor change.
++ * This is a completed DirectInput API read, not proof of a new USB packet. */
++#define B3_DINPUT_READ_NS "b3.wheel.directinput.success_ns"
++static void B3_DINPUTReadStamp(SDL_Joystick *joystick, bool successful)
++{
++    SDL_SetNumberProperty(SDL_GetJoystickProperties(joystick), B3_DINPUT_READ_NS,
++                          successful ? (Sint64)SDL_GetTicksNS() : 0);
++}
++
+ static void UpdateDINPUTJoystickState_Polled(SDL_Joystick *joystick)
+ {
+     DIJOYSTATE2 state;
+@@ -706,6 +716,7 @@
+     }
+ 
+     if (result != DI_OK) {
++        B3_DINPUTReadStamp(joystick, false);
+         return;
+     }
+ 
+@@ -755,6 +766,7 @@
+         }
+         }
+     }
++    B3_DINPUTReadStamp(joystick, true);
+ }
+ 
+ static void UpdateDINPUTJoystickState_Buffered(SDL_Joystick *joystick)
+@@ -780,6 +792,7 @@
+ 
+     // Handle the events or punt
+     if (FAILED(result)) {
++        B3_DINPUTReadStamp(joystick, false);
+         return;
+     }
+ 
+@@ -815,6 +828,9 @@
+          * so poll the device to make sure we have the complete state.
+          */
+         UpdateDINPUTJoystickState_Polled(joystick);
++    } else {
++        // Successful zero-event reads are heartbeats too: held pedals are valid.
++        B3_DINPUTReadStamp(joystick, true);
+     }
+ }
+ 
+@@ -1209,7 +1225,11 @@
+     result = IDirectInputDevice8_Poll(joystick->hwdata->InputDevice);
+     if (result == DIERR_INPUTLOST || result == DIERR_NOTACQUIRED) {
+         IDirectInputDevice8_Acquire(joystick->hwdata->InputDevice);
+-        IDirectInputDevice8_Poll(joystick->hwdata->InputDevice);
++        result = IDirectInputDevice8_Poll(joystick->hwdata->InputDevice);
++    }
++    if (FAILED(result)) {
++        B3_DINPUTReadStamp(joystick, false);
++        return;
+     }
+ 
+     if (joystick->hwdata->first_update) {
