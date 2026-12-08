@@ -13,7 +13,7 @@ git -C <native-tree> apply <this-repo>/patches/burnout3-native-vr.patch
 python tools/build-renderer.py --native <native-tree> --sdl <patched-sdl-prefix> --mingw <mingw64> --output <new-build-folder>
 ```
 
-The renderer-only script compiles the verified 93-unit translation list and static link libraries used for P25; it does not build or run the native game or copy game data. It needs 8 GiB available RAM and 20 GiB free. Version/date metadata differs for a public rebuild: bit-identical output is not promised. The release ships the owner-reviewed P25 DLL, not an untested rebuild.
+The renderer-only script compiles the verified 93-unit translation list and static link libraries used for P33; it does not build or run the native game or copy game data. It needs 8 GiB available RAM and 20 GiB free. Version/date metadata differs for a public rebuild: bit-identical output is not promised. The release ships the P32-based release DLL with CPU-checked gain/portable-save fixes, not an untested rebuild.
 
 Build the portable launcher with Windows PowerShell and installed .NET Framework 4.8 C# compiler:
 
@@ -26,3 +26,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File launcher/Build.ps1 -Output <
 P9's broader CPU/catalog review used owned-data fixtures and private review records; those retail fixtures and raw recordings are not published. The release profile catalog contains hashes/topology indices only. Its 67-profile coverage is separate from headset acceptance.
 
 One development HUD fallback path remains in the exact P9 renderer source. The public launcher always supplies B3_XR_HUD_LAYOUTS and all other supported data/cache/temp paths, so that fallback is not used. Do not start the DLL outside a correctly configured host environment. System SteamVR and graphics-driver stores retain their installed paths.
+
+The physical wheel bridge additionally links dxguid and cfgmgr32 (DirectInput and read-only Windows device diagnostics). It creates no force-feedback effects. The launcher supplies an absolute B3_WHEEL_PROFILE ending in g920.wheel under package userdata/wheel; end users are not required to use H:. The owner development checkout remains on H:.
+
+Synthetic controller/wheel/menu checks: `python tools/check-vr-cpu.py --native <patched-native-tree> --mingw <mingw64> --output <new-test-folder>`. This statically inspects the CPU test executable before running it; only Kernel32/MSVCRT imports are accepted. It does not load SDL or enumerate hardware.

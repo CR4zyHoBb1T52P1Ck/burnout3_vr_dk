@@ -34,7 +34,7 @@ def compile_one(item):
  return obj
 (O/'preflight.json').write_text(json.dumps({'temp':os.environ['TEMP'],'output':str(O),'source':str(S),'available_ram':m.available,'launch':False},indent=2))
 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:objects=list(pool.map(compile_one,enumerate(units)))
-libs=['-lz','-lm','-lkernel32','-luser32','-lgdi32','-lwinmm','-limm32','-lole32','-loleaut32','-lversion','-luuid','-ladvapi32','-lsetupapi','-lshell32','-lhid','-lmincore','-ldinput8']
+libs=['-lz','-lm','-lkernel32','-luser32','-lgdi32','-lwinmm','-limm32','-lole32','-loleaut32','-lversion','-luuid','-ladvapi32','-lsetupapi','-lshell32','-lhid','-lmincore','-ldinput8','-ldxguid','-lcfgmgr32']
 args=['-shared','-static','-O2',*[str(o) for o in objects],str(D/'lib/libSDL3.a'),*libs,'-o',str(O/'b3render.dll')]
 (O/'link.rsp').write_text('\n'.join('"'+x.replace('\\','/')+'"' for x in args)+'\n')
 with (O/'logs/link.log').open('w') as log:subprocess.run([str(TC/'bin/g++.exe'),'@'+str(O/'link.rsp')],cwd=S,stdout=log,stderr=subprocess.STDOUT,check=True)

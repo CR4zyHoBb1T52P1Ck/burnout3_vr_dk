@@ -1,0 +1,18 @@
+0.3.0-beta.1 CONTROLLER COMPATIBILITY
+
+Uses SteamVR OpenXR PCVR and the existing Vulkan stereo renderer. Start SteamVR and start the release yourself. The agent has not launched a headset, game, GUI or controller session. No force feedback or motor API is enabled.
+
+Bindings are suggested for the core OpenXR Index, Oculus Touch, HTC Vive, Microsoft motion and Khronos simple profiles. They are profile support, not acceptance of every branded headset/controller. The runtime controls actual hardware mapping. Optional profile rejection no longer disables another supported controller. Runtime system name, accepted/rejected suggestions and active hand profile changes are logged as [b3xr] and [b3xr-input]. Unsupported input retains the original gamepad path.
+
+INDEX: all 20 original suggested bindings are preserved. A selects / B backs out; triggers gas/brake; left stick steering/navigation; right click pause; left click camera / paused VR menu.
+TOUCH: right A/B and left X/Y act as A/B. Triggers gas/brake, left stick steering/navigation, right stick click pause, left click camera / paused VR menu. Squeeze grips steer the virtual wheel. Set grip sensor to AUTO or VALUE if carrying an old force-only Index preference.
+VIVE WANDS: triggers gas/brake; left trackpad steering/navigation while touched. Menu = B/back/Crashbreaker role. Upper half pad click = A/boost/confirm; centre/lower click = stick click (left camera/VR menu, right pause). The zone latches until release, so sliding while held cannot fire a second action. Clicks neutralize trackpad axes until release to avoid moving a menu selection while confirming; use touch without clicking for steering. Squeeze click supplies digital grip. Release the pad after connecting before using it. Calibrate using the paused VR wheel-setup menu; no Index pressure-pad chord is required.
+MICROSOFT MOTION: triggers gas/brake, left stick steering/navigation, trackpad click A/confirm, menu B/back, thumbstick clicks camera/pause; digital squeeze grip.
+SIMPLE: pose, select and menu only. Gamepad is required for full driving and directional navigation; this does not invent nonexistent steering axes or grips.
+
+Wheel alignment: pause -> VR menu -> Wheel Setup -> calibrate while paused, or use the saved per-car wheel-position controls. Index's existing pressure-pad calibration chord is unchanged. Missing force sensors are not fabricated. Runtime/gamepad/virtual-wheel settings and saved HUD/calibration formats are unchanged.
+
+Owner smoke pass: A/confirm and B/back in native menus, gas/brake/boost/Crashbreaker, left-stick navigation, camera/pause, then virtual grip/stick handoff. Revisit a saved cockpit/HUD layout. Report the [b3xr-input] active profile, headset, runtime, controller family and symptoms. Other-controller hardware acceptance is pending.
+
+
+G920: optional live physical driving is now integrated. See PLAYER-GUIDE.md for in-game setup and button/paddle mapping. Force feedback remains off.

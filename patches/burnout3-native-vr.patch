@@ -318,6 +318,51 @@ new file mode 100644
 +using CommandReuse=BasicCommandReuse<>;
 +}
 +#endif
+diff --git a/include/b3gfx/xr_controller_profiles.h b/include/b3gfx/xr_controller_profiles.h
+new file mode 100644
+--- /dev/null
++++ b/include/b3gfx/xr_controller_profiles.h
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <array>
++#include <vector>
++#include <string>
++#include <cmath>
++#include <algorithm>
++namespace b3gfx::xr::controllers {
++enum class Slot { Aim,GripPose,Grip,GripForce,Trigger,Stick,Anchor,Back,StickClick,PadForce,GripClick,TriggerClick,PadClick,PadTouch,Count };
++enum class Family { Index,Touch,Vive,Motion,Simple };
++struct Binding {Slot slot;unsigned hand;std::string path;};
++struct Profile {Family family;const char* name;const char* path;std::vector<Binding> bindings;};
++inline const std::array<Profile,5>& profiles(){static const auto all=[] {
++ std::array<Profile,5> list{{{Family::Index,"Valve Index","/interaction_profiles/valve/index_controller",{}},{Family::Touch,"Touch / compatible","/interaction_profiles/oculus/touch_controller",{}},{Family::Vive,"Vive wand","/interaction_profiles/htc/vive_controller",{}},{Family::Motion,"Microsoft motion","/interaction_profiles/microsoft/motion_controller",{}},{Family::Simple,"Simple controller (gamepad needed for full driving)","/interaction_profiles/khr/simple_controller",{}}}};
++ for(auto& profile:list)for(unsigned hand=0;hand<2;++hand){
++  const std::string prefix=hand?"/user/hand/right":"/user/hand/left";auto add=[&](Slot slot,const char* path){profile.bindings.push_back({slot,hand,prefix+path});};
++  add(Slot::Aim,"/input/aim/pose");add(Slot::GripPose,"/input/grip/pose");
++  if(profile.family==Family::Index){add(Slot::Grip,"/input/squeeze/value");add(Slot::GripForce,"/input/squeeze/force");add(Slot::Trigger,"/input/trigger/value");add(Slot::Stick,"/input/thumbstick");add(Slot::Anchor,"/input/a/click");add(Slot::Back,"/input/b/click");add(Slot::StickClick,"/input/thumbstick/click");add(Slot::PadForce,"/input/trackpad/force");}
++  else if(profile.family==Family::Touch){add(Slot::Grip,"/input/squeeze/value");add(Slot::Trigger,"/input/trigger/value");add(Slot::Stick,"/input/thumbstick");add(Slot::Anchor,hand?"/input/a/click":"/input/x/click");add(Slot::Back,hand?"/input/b/click":"/input/y/click");add(Slot::StickClick,"/input/thumbstick/click");}
++  else if(profile.family==Family::Vive){add(Slot::GripClick,"/input/squeeze/click");add(Slot::Trigger,"/input/trigger/value");add(Slot::Stick,"/input/trackpad");add(Slot::Back,"/input/menu/click");add(Slot::PadClick,"/input/trackpad/click");add(Slot::PadTouch,"/input/trackpad/touch");}
++  else if(profile.family==Family::Motion){add(Slot::GripClick,"/input/squeeze/click");add(Slot::Trigger,"/input/trigger/value");add(Slot::Stick,"/input/thumbstick");add(Slot::Anchor,"/input/trackpad/click");add(Slot::Back,"/input/menu/click");add(Slot::StickClick,"/input/thumbstick/click");}
++  else {add(Slot::TriggerClick,"/input/select/click");add(Slot::Back,"/input/menu/click");}
++ }
++ return list;
++ }();return all;}
++struct Negotiation {unsigned accepted=0,rejected=0,mask=0;};
++template<class Suggest> Negotiation negotiate(Suggest&& suggest){Negotiation n;for(unsigned i=0;i<profiles().size();++i){if(suggest(profiles()[i])){++n.accepted;n.mask|=1u<<i;}else ++n.rejected;}return n;}
++inline float scalar(float v){return std::isfinite(v)?std::clamp(v,0.f,1.f):0.f;}
++inline float axis(float v){return std::isfinite(v)?std::clamp(v,-1.f,1.f):0.f;}
++inline float pad_axis(float value,bool touched,bool clicking){return touched&&!clicking?axis(value):0.f;}
++struct SurfaceButtons {bool anchor=false,stick_click=false;};
++// Wands have no A button or thumbstick. Upper pad click = A; centre/lower click = stick-click.
++// Classify once on press so sliding while held cannot generate a second action.
++struct PadLatch {bool ready=false;int zone=-1;void reset(){ready=false;zone=-1;}SurfaceButtons step(bool active,bool down,float y){
++ if(!active||!std::isfinite(y)){reset();return {};}
++ if(!down){ready=true;zone=-1;return {};}
++ if(zone<0){if(!ready)return {};ready=false;zone=y>.5f?1:0;}
++ return {zone==1,zone==0};
++}};
++}
 diff --git a/include/b3gfx/xr_cpu_timing.h b/include/b3gfx/xr_cpu_timing.h
 new file mode 100644
 --- /dev/null
@@ -500,11 +545,28 @@ new file mode 100644
 +    return n<input_extent?unsigned(n):input_extent-1;
 +}
 +}
+diff --git a/include/b3gfx/xr_hitch.h b/include/b3gfx/xr_hitch.h
+new file mode 100644
+--- /dev/null
++++ b/include/b3gfx/xr_hitch.h
+@@ -0,0 +1,12 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <array>
++#include <cmath>
++namespace b3gfx::xr {
++struct Hitch {bool report=false;double total=0,largest=0;unsigned stage=0,suppressed=0;};
++class HitchTracker {
++ double last_=0;bool reported_=false;unsigned suppressed_=0;
++public:
++ Hitch sample(const std::array<double,9>& values,double now){Hitch out;if(!std::isfinite(now)||now<0)return out;for(unsigned i=0;i<9;i++){double n=values[i];if(!std::isfinite(n)||n<0)return {};out.total+=n;if(n>out.largest){out.largest=n;out.stage=i;}}if(!std::isfinite(out.total))return {};if(out.total<50)return out;if(reported_&&now>=last_&&now-last_<1){++suppressed_;return out;}out.report=true;out.suppressed=suppressed_;suppressed_=0;last_=now;reported_=true;return out;}
++};
++}
 diff --git a/include/b3gfx/xr_session.h b/include/b3gfx/xr_session.h
 new file mode 100644
 --- /dev/null
 +++ b/include/b3gfx/xr_session.h
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,61 @@
 +// OpenXR frame protocol with injected dispatch; CPU tests use fake functions, never a loader.
 +#ifndef B3GFX_XR_SESSION_H
 +#define B3GFX_XR_SESSION_H
@@ -526,6 +588,7 @@ new file mode 100644
 +    PFN_xrAcquireSwapchainImage acquire = nullptr;
 +    PFN_xrWaitSwapchainImage wait_image = nullptr;
 +    PFN_xrReleaseSwapchainImage release = nullptr;
++    std::function<void()> profiles_changed; // Notification only; session frame protocol is unchanged.
 +    bool complete() const;
 +};
 +struct Chain {
@@ -787,7 +850,7 @@ diff --git a/include/b3report/uncaught.h b/include/b3report/uncaught.h
 diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
 --- a/src/b3gfx/b3gfx_sdl.cpp
 +++ b/src/b3gfx/b3gfx_sdl.cpp
-@@ -27,12 +27,23 @@
+@@ -27,12 +27,24 @@
  #include <unordered_map>
  #include <vector>
  
@@ -806,12 +869,13 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
 +#include "b3gfx/xr_upscale.h"
 +#include "b3gfx/xr_fsr_state.h"
 +#include "b3gfx/xr_cpu_timing.h"
++#include "b3gfx/xr_hitch.h"
 +#include "b3gfx/xr_temporal.h"
 +#endif
  
  // perf3 (include/b3gfx/perf.h): frame timing capture. The SDL_GPU calls that matter are wrapped here, so a pass, a draw, a
  // submit and the waits are counted / timed (B3_PERF_LOG; off: a plain bool test) without touching the code around them.
-@@ -86,6 +97,7 @@
+@@ -86,6 +98,7 @@
  std::mutex g_sd_mu;
  std::unordered_map<SDL_GPUDevice*, SceneDepthState*> g_sd_dev;
  thread_local SceneDepthState* t_sd = nullptr;
@@ -819,7 +883,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
  constexpr SDL_GPUTextureFormat kSceneDepthFormat = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
  
  SDL_GPUGraphicsPipeline* scene_depth_variant(SceneDepthState& g_sd, SDL_GPUGraphicsPipeline* p);
-@@ -181,16 +193,20 @@
+@@ -181,16 +194,20 @@
          d.resolve_texture = g->resolve;
          g->begun = g->in_pass = true;
          g->skip = false;
@@ -842,7 +906,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      SceneDepthState* const g = t_sd;
      if (g && g->in_pass) {
          SDL_GPUGraphicsPipeline* const v = scene_depth_variant(*g, p);
-@@ -200,6 +216,20 @@
+@@ -200,6 +217,20 @@
      }
      SDL_BindGPUGraphicsPipeline(pass, p);
  }
@@ -863,7 +927,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
  inline bool scene_depth_skip() { return t_sd && t_sd->in_pass && t_sd->skip; }
  inline void perf_draw(SDL_GPURenderPass* pass, Uint32 vertices, Uint32 first) {
      if (scene_depth_skip()) return;
-@@ -212,12 +242,14 @@
+@@ -212,12 +243,14 @@
      SDL_DrawGPUIndexedPrimitives(pass, n, 1, first, 0, 0);
  }
  inline bool perf_submit(SDL_GPUCommandBuffer* cmd) {
@@ -878,7 +942,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      b3perf::count(b3perf::kSubmits);
      b3perf::Scope sc(b3perf::kSubmit);
      return SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
-@@ -254,6 +286,13 @@
+@@ -254,6 +287,13 @@
      return p;
  }
  }  // namespace
@@ -892,7 +956,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
  #define SDL_CreateGPUGraphicsPipeline(d, pi) perf_create_pipeline(d, pi)
  #define SDL_BeginGPURenderPass(cmd, ci, n, di) perf_begin_pass(cmd, ci, n, di)
  #define SDL_EndGPURenderPass(pass) perf_end_pass(pass)
-@@ -471,6 +510,17 @@
+@@ -471,6 +511,17 @@
                      double(occ_drawn_) / double(occ_frames_), double(occ_skipped_) / double(occ_frames_));
          flush_uploads();
          SDL_WaitForGPUIdle(dev_);
@@ -910,7 +974,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          release_pictures();   // paint3
          if (last_fence_) SDL_ReleaseGPUFence(dev_, last_fence_);   // fifauto
          if (up_.tb) SDL_ReleaseGPUTransferBuffer(dev_, up_.tb);
-@@ -526,6 +576,15 @@
+@@ -526,6 +577,15 @@
      }
  
      bool init(SDL_Window* window, const Options& opt, std::string* err) {
@@ -926,7 +990,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          dither_ = opt.dither;   // perf1
          render_scale_ = std::clamp(opt.render_scale, 0.25f, 2.0f);   // effects2; perf4: above 1 supersampled
          warm_sun_shadows_ = opt.warm_sun_shadows;   // finalfix: warm_pipelines, effective_scale
-@@ -544,6 +603,9 @@
+@@ -544,6 +604,9 @@
  #endif
              SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, opt.debug);
              if (!name.empty()) SDL_SetStringProperty(p, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, name.c_str());
@@ -936,7 +1000,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
              step("SDL_CreateGPUDevice");
              SDL_GPUDevice* d = SDL_CreateGPUDeviceWithProperties(p);
              SDL_DestroyProperties(p);
-@@ -668,6 +730,28 @@
+@@ -668,6 +731,28 @@
          // shaders and pipelines exist (Device::create's destroy-and-retry path, run on a working PC)
          if (const char* f = SDL_getenv("B3GFX_FAIL_DRIVER"); f && *f && opt.driver == f) return fail(err, "B3GFX_FAIL_DRIVER (test aid)");
          g_pipe_log = true;
@@ -965,7 +1029,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          return true;
      }
  
-@@ -697,7 +781,7 @@
+@@ -697,7 +782,7 @@
          post_pipeline(true, true);
          if (std::getenv("B3_BLOOM_LEAN") && post_lean_fs_) post_pipeline(false, false, true);
          if (!spec_pipe_) spec_pipe_ = fullscreen_pipeline(kSceneFormat, true);
@@ -974,7 +1038,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          // of field's, drawn every night frame: so made here too, not at the first night frame)
          night_pipeline(false);
          night_pipeline(true);
-@@ -743,6 +827,12 @@
+@@ -743,6 +828,12 @@
          ++resource_epoch_;
          flush_uploads();
          SDL_WaitForGPUIdle(dev_);
@@ -987,7 +1051,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          for (auto* b : buffers_) SDL_ReleaseGPUBuffer(dev_, b);
          for (auto* t : textures_) SDL_ReleaseGPUTexture(dev_, t);
          dyn_.clear();
-@@ -757,6 +847,9 @@
+@@ -757,6 +848,9 @@
  
      // hdkey (Device::set_texture_original): the texture a draw samples for `id` (white for none)
      SDL_GPUTexture* tex_of(TextureId id) const {
@@ -997,7 +1061,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          if (id >= textures_.size()) return white_;
          if (!hd_shown_ && id < original_.size() && original_[id] < textures_.size()) return textures_[original_[id]];
          return textures_[id];
-@@ -1065,6 +1158,197 @@
+@@ -1065,6 +1159,199 @@
          SDL_EndGPUCopyPass(cp);
          SDL_SubmitGPUCommandBuffer(cmd);
          SDL_ReleaseGPUTransferBuffer(dev_, tb);
@@ -1174,6 +1238,8 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
 +        }
 +        if(ok && callback_end){
 +            cpu[8]=double(SDL_GetTicksNS()-callback_end)*1e-6;
++            const auto hitch=xr_hitches_.sample(cpu,double(SDL_GetTicksNS())*1e-9);
++            if(hitch.report){static const char* names[]={"begin_wait","targets_history","image_acquire","eye0_encode","eye1_encode","rear_encode","panel_mirror","submit_fence_wait","xr_end"};SDL_Log("[b3xr-hitch] total_ms=%.3f largest=%s largest_ms=%.3f camera=%d native=%d content=%u suppressed=%u stages=%.3f/%.3f/%.3f/%.3f/%.3f/%.3f/%.3f/%.3f/%.3f; CPU wall times, not GPU timestamps",hitch.total,names[hitch.stage],hitch.largest,frame.temporal.camera,frame.temporal.native_camera,unsigned(content),hitch.suppressed,cpu[0],cpu[1],cpu[2],cpu[3],cpu[4],cpu[5],cpu[6],cpu[7],cpu[8]);}
 +            const std::array<unsigned,10> key{unsigned(content),unsigned(decision.effective),unsigned(draw_rear),request.width[0],request.height[0],request.width[1],request.height[1],unsigned(frame.temporal.camera),unsigned(frame.temporal.native_camera),unsigned(frame.temporal.scene)};
 +            if(key!=xr_cpu_key_){xr_cpu_.clear();xr_command_window_={};xr_cpu_key_=key;}
 +            for(unsigned k=0;k<6;++k)xr_command_window_[k]+=t_xr_commands.counts[k];
@@ -1195,7 +1261,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      }
  
      bool draw_frame(const FrameParams& fp, const std::vector<DrawItem>& items, int* w, int* h) override {
-@@ -1456,7 +1740,7 @@
+@@ -1456,7 +1743,7 @@
      }
  
      // Full-screen passes: the specular add inside the scene pass, the present into the output.
@@ -1204,7 +1270,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          SDL_GPUColorTargetDescription ct{};
          ct.format = fmt;
          if (specular) {  // GS ALPHA 0x58: Cd + Cs * Ad (Ad = frame alpha As / 128); frame alpha unchanged
-@@ -1470,14 +1754,14 @@
+@@ -1470,14 +1757,14 @@
          }
          SDL_GPUGraphicsPipelineCreateInfo pi{};
          pi.vertex_shader = fsq_vs_;
@@ -1222,7 +1288,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
              pi.target_info.depth_stencil_format = depth_format_;
              pi.target_info.has_depth_stencil_target = true;
          }
-@@ -1486,7 +1770,7 @@
+@@ -1486,7 +1773,7 @@
          return p;
      }
  
@@ -1231,7 +1297,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      // (z = 0: the far plane of the reverse-Z projection), reading a single-sample copy of the frame and writing RGB only
      // (the frame alpha kept), Z tested and not written: `sky` = GEQUAL passes where the depth is still the far plane (the
      // sky, the clear), else LESS passes where something was drawn. The headlight pools: mesh.vert + light.frag, the
-@@ -1686,12 +1970,12 @@
+@@ -1686,12 +1973,12 @@
          }
      }
  
@@ -1247,7 +1313,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      void draw_night_emissive(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, const FrameParams& fp, const std::vector<DrawItem>& items,
                               SDL_GPUTexture* src, SDL_GPUGraphicsPipeline*& bound, BufferId& bound_vb, BufferId& bound_ib, bool day = false) {
          for (const DrawItem& it : items)
-@@ -1740,7 +2024,7 @@
+@@ -1740,7 +2027,7 @@
                                   // round 3: the mode (4 windows, 5 shop front), the texture's mean light, its windows' grid
                                   day ? 8.0f : float(it.night_emissive), float(it.night_mean) / 255.0f, float(std::max<int>(it.night_cols, 1)),
                                   float(std::max<int>(it.night_rows, 1)),
@@ -1256,7 +1322,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
                                   // glow mask, 2 that and the Xbox look (by day: self-lit, opaque)
                                   fp.eye[0], fp.eye[1], fp.eye[2],
                                   it.glow_mask ? (day && fp.day_glow_mode >= 2 ? 2.0f : 1.0f) : (day && fp.day_glow_mode >= 2 ? 3.0f : 0.0f)};
-@@ -1814,7 +2098,7 @@
+@@ -1814,7 +2101,7 @@
          u.tun[0] = tun;
          u.tun[1] = n.tunnel[1];
          u.tun[2] = n.tunnel[2];
@@ -1265,7 +1331,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          if (moon_shadow && sh_map_) {   // SUN SHADOWS at night (as draw_item's receiver uniforms)
              const FrameParams::SunShadow& ss = fp.sun_shadow;
              std::memcpy(u.sun_vp, ss.view_proj, sizeof u.sun_vp);
-@@ -1959,9 +2243,9 @@
+@@ -1959,9 +2246,9 @@
          pi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
          pi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
          // Track materials without flag 0x20 cull back faces in their VU1 program; with the emitted strip order and a
@@ -1277,7 +1343,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          pi.rasterizer_state.cull_mode = cull && !car ? SDL_GPU_CULLMODE_BACK : SDL_GPU_CULLMODE_NONE;
          pi.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
          pi.multisample_state.sample_count = sample_count(msaa_);
-@@ -2032,10 +2316,10 @@
+@@ -2032,10 +2319,10 @@
          return p;
      }
  
@@ -1290,7 +1356,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      static bool is_line(const DrawItem& it) {
          return it.shading == Shading::kTrack && it.track_type == 3 && !it.overlay && !it.effect && !it.post_fog;
      }
-@@ -3219,7 +3503,7 @@
+@@ -3219,7 +3506,7 @@
          }
          return motion_fs_ != nullptr;
      }
@@ -1299,7 +1365,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      // tested), Cs x As + Cd x (1 - As) on RGB, the frame alpha kept
      struct DropUniforms { float a[4], g[4], tint[4], d[FrameParams::Drops::kMax][4]; };
      SDL_GPUGraphicsPipeline* drops_pipeline() {
-@@ -3597,10 +3881,10 @@
+@@ -3597,10 +3884,10 @@
                  fu.surf_sun[3] = sf.grazing;
                  fu.surf_eye[3] = sf.debug ? 1.0f : 0.0f;
                  if (fp.night.on) fu.surf_night[0] = fp.night.facing;   // night mode: to_sun is the moon's direction
@@ -1314,7 +1380,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          // night (nightfix): every track draw of the main view flattens its baked daylight (mesh.frag, surf_night.y)
          if (fp.night.on && fp.night.flat > 0 && shading == Shading::kTrack && !it.effect && !it.overlay && !it.post_fog && !occ && !dof &&
              !env_face_ && !is_line(it))
-@@ -3705,13 +3989,13 @@
+@@ -3705,13 +3992,13 @@
              fu.paint[3] = float(c.paint_mode);
              fu.paint2[3] = c.paint_ref;
          }
@@ -1330,7 +1396,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof fu);
          ++stats_.draws;
          SDL_DrawGPUIndexedPrimitives(pass, it.index_count, 1, it.first_index, 0, 0);
-@@ -4038,7 +4322,7 @@
+@@ -4038,7 +4325,7 @@
      // The 2D stage (hud1): DrawItem::overlay, in list order, with its scissor
      void draw_overlay(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* cmd, const Targets& t, const FrameParams& fp,
                        const std::vector<DrawItem>& items, const float ld[3], SDL_GPUGraphicsPipeline*& bound, BufferId& bound_vb,
@@ -1339,7 +1405,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          B3PERF_SCOPE(kCmdOverlay);
          bool clipped = false, neg = false;   // neg: a subtractive draw since the last clamp_frame
          const auto clamp = [&] {
-@@ -4054,8 +4338,9 @@
+@@ -4054,8 +4341,9 @@
          // (only == 2). The split keeps the list's order (render_scale.h scaled_overlay_end): 1.3.0 drew only the depth-tested
          // items with the 3D, under the 2D drawn before them in the game's order, so the Crash Nav backdrop hid the globe
          const std::size_t split = only ? scaled_overlay_end(items) : 0;
@@ -1351,7 +1417,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
              if (only == 1 && i >= split) break;
              if (only == 2 && i < split) continue;
              if (!it.overlay) continue;
-@@ -4080,7 +4365,7 @@
+@@ -4080,7 +4368,7 @@
          if (neg) clamp();
      }
  
@@ -1360,7 +1426,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      // `t`'s scene (the post pipeline's copy: Cs + Cd on RGB over a cleared frame), the 2D stage over the whole frame, then
      // the present pass
      // false: a view's targets could not be made; nothing was recorded (the caller does not present this frame's picture)
-@@ -4171,7 +4456,7 @@
+@@ -4171,7 +4459,7 @@
      // The scene pass (and the 2D stage when `overlay`), leaving the GS frame in t.scene (t.scene_resolve with MSAA)
      // `rows`: the output's height the line width follows (0: this target's; a split-screen view passes the whole output's)
      void render_scene(SDL_GPUCommandBuffer* cmd, Targets& t, const FrameParams& fp, const std::vector<DrawItem>& items, bool overlay,
@@ -1369,7 +1435,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          B3PERF_SCOPE(kCmdScene);
          line_vp_[0] = float(t.w);
          line_vp_[1] = float(t.h);
-@@ -4245,10 +4530,10 @@
+@@ -4245,10 +4533,10 @@
          static const bool lean_env = std::getenv("B3_BLOOM_LEAN") != nullptr;
          const bool lean_on = bloom_lean_ >= 0 ? bloom_lean_ != 0 : lean_env;   // fifauto: B3_PERF_BISECT's step
          const bool lean = bloom && msaa_ > 1 && !fp.post_game && lean_on && !motion && post_lean_fs_ && ensure_bloom_src(t);
@@ -1382,7 +1448,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
          // pre-pass: the scene's MSAA depth cannot be sampled through SDL GPU), drawn here unless the DOF, the AO or the motion
          // blur did
          // (round 3e) the floodlights count too (a frame with boards alone drew none); scenedepth: the scene pass's own depth
-@@ -4393,7 +4678,7 @@
+@@ -4393,7 +4681,7 @@
                      SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
                  }
              }
@@ -1391,7 +1457,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
                  if (SDL_GPUGraphicsPipeline* dp = drops_pipeline()) {
                      DropUniforms u{};
                      const FrameParams::Night& n = fp.night;
-@@ -4412,7 +4697,7 @@
+@@ -4412,7 +4700,7 @@
                  }
              }
              if (phase == 6) {   // the 2D stage (hud1): DrawItem::overlay, in list order, with its scissor
@@ -1400,7 +1466,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
                  continue;
              }
              if (phase == 2 && ao) {   // surface: over the opaque scene, before the specular
-@@ -4449,7 +4734,7 @@
+@@ -4449,7 +4737,7 @@
                  SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
                  continue;
              }
@@ -1409,7 +1475,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
                  // the post-fog draws that blend over the frame (smoke, dust, crash objects) are graded with it
                  for (const DrawItem& it : items)
                      if (!it.overlay && it.post_fog && !it.night_light && !night_additive(it)) draw_item(pass, cmd, fp, it, ld, bound, bound_vb, bound_ib);
-@@ -4484,7 +4769,7 @@
+@@ -4484,7 +4772,7 @@
                      if (!it.overlay && it.post_fog && !it.night_light && night_additive(it)) draw_item(pass, cmd, fp, it, ld, bound, bound_vb, bound_ib);
                  continue;
              }
@@ -1418,7 +1484,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
              if (phase == 5 && !night && fp.day_glow > 0) draw_night_emissive(pass, cmd, fp, items, white_, bound, bound_vb, bound_ib, true);
              for (const DrawItem& it : items) {
                  if (it.overlay || it.night_light) continue;   // (night mode's pools: only in its stage above)
-@@ -4495,7 +4780,7 @@
+@@ -4495,7 +4783,7 @@
                  if (it.effect != (phase == 4)) continue;
                  const bool sky = it.shading == Shading::kSky, blended = it.blend == Blend::kAlpha && it.shading != Shading::kCar;
                  // lines1: the line meshes draw with the opaque ones, in list order, before the full-screen specular, as
@@ -1427,7 +1493,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
                  // what the cars drawn after them see)
                  if (phase < 4 && is_line(it)) {
                      if (phase == 1) { draw_item(pass, cmd, fp, it, ld, bound, bound_vb, bound_ib); neg = true; }
-@@ -4532,6 +4817,43 @@
+@@ -4532,6 +4820,43 @@
      }
  
      // The present pass: the GS frame scaled (PresentDrawBuffer) into `out`
@@ -1471,7 +1537,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      void present(SDL_GPUCommandBuffer* cmd, Targets& t, SDL_GPUTexture* out, SDL_GPUTextureFormat fmt, const FrameParams& fp) {
          B3PERF_SCOPE(kCmdPresent);
          SDL_GPUColorTargetInfo oi{};
-@@ -4815,14 +5137,14 @@
+@@ -4815,14 +5140,14 @@
      int msaa_ = 1;
      SDL_GPUGraphicsPipeline* clamp_pipe_ = nullptr;   // clamp_frame
      SDL_GPUShader *vs_ = nullptr, *fs_ = nullptr, *fsq_vs_ = nullptr, *spec_fs_ = nullptr, *present_fs_ = nullptr;
@@ -1488,7 +1554,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      SDL_GPUGraphicsPipeline* beam_pipe_ = nullptr;
      SDL_GPUTexture* env_glow_src_ = nullptr;       // reflect2 G: env_night_glow's constant source (released with the device)
      std::uint32_t env_glow_w_ = 0, env_glow_h_ = 0;
-@@ -4936,11 +5258,33 @@
+@@ -4936,11 +5261,34 @@
      bool bc_ok_ = false;   // hdgpu: supports_bc
      std::map<TextureId, std::pair<int, int>> dyn_tex_size_;   // update_texture's textures (menu1)
      std::map<int, std::array<SDL_GPUGraphicsPipeline*, 10>> pipelines_;   // (8 / 9: whitesky keep_alpha)
@@ -1505,6 +1571,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
 +    xr::temporal::History xr_temporal_;xr::temporal::ContextTracker xr_temporal_context_;
 +    bool xr_temporal_reported_=false;unsigned xr_temporal_last_status_=~0u;double xr_begin_ms_=0;
 +    const bool xr_temporal_audit_=[] {const char* v=std::getenv("B3_XR_TEMPORAL_AUDIT");return v && std::strcmp(v,"1")==0;}();
++    xr::HitchTracker xr_hitches_;
 +    xr::CpuTimings<9> xr_cpu_;std::array<unsigned,10> xr_cpu_key_{};
 +    xr::FsrReport xr_upscale_report_;
 +    bool xr_upscale_report_valid_=false;
@@ -1523,7 +1590,7 @@ diff --git a/src/b3gfx/b3gfx_sdl.cpp b/src/b3gfx/b3gfx_sdl.cpp
      bool shot_seed_ = false;   // screenshot_begin .. screenshot_end
  };
  
-@@ -4985,7 +5329,7 @@
+@@ -4985,7 +5333,7 @@
  // (an old Vulkan driver that makes a device but fails after it is the case D3D12 is there for); a failed one is
  // destroyed (its window claim released) before the next. Each fallback logged.
  std::unique_ptr<Device> Device::create(SDL_Window* window, const Options& opt, std::string* err) {
@@ -7289,7 +7356,7 @@ diff --git a/src/b3gfx/xr_sdl.cpp b/src/b3gfx/xr_sdl.cpp
 new file mode 100644
 --- /dev/null
 +++ b/src/b3gfx/xr_sdl.cpp
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,358 @@
 +#include "xr_sdl.h"
 +#ifdef B3_OPENXR
 +#include <algorithm>
@@ -7377,6 +7444,7 @@ new file mode 100644
 +    XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
 +    if (!check(properties_(instance_, system_, &props), "xrGetSystemProperties"))
 +        return false;
++    SDL_Log("[b3xr] system=%s vendor=%u; Vulkan primary stereo / opaque PCVR required",props.systemName,props.vendorId);
 +    if (props.graphicsProperties.maxLayerCount < 2) {
 +        if (why)
 +            *why = "XR runtime requires at least two layers for stereo plus HUD";
@@ -7457,8 +7525,9 @@ new file mode 100644
 +            return false;
 +        SDL_Log("[b3xr] %s swapchain %u: %ux%u, %u images", i < 2 ? "eye" : "panel", i, c.width, c.height, c.count);
 +    }
++    dispatch_.profiles_changed=[this]{profile_refresh_=true;for(auto& pad:pad_buttons_)pad.reset();};
 +    hud_actions_ready_ = init_hud_actions();
-+    SDL_Log("[b3xr-hud] Index editing actions: %s; gamepad mappings unchanged",
++    SDL_Log("[b3xr-hud] OpenXR controller actions: %s; gamepad mappings unchanged",
 +            hud_actions_ready_ ? "ready" : "unavailable");
 +    session_ = std::make_unique<Session>(dispatch_, instance_, handle_, local_, view_, chains_);
 +    SDL_Log("[b3xr] OpenXR initialized, Vulkan; Index validation first; gamepad gameplay unchanged");
@@ -7490,6 +7559,8 @@ new file mode 100644
 +    if (!load(#n, f))                                                                                                  \
 +    return false
 +    HUD_FN(string_path_, xrStringToPath);
++    HUD_FN(current_profile_, xrGetCurrentInteractionProfile);
++    HUD_FN(path_string_, xrPathToString);
 +    HUD_FN(create_actions_, xrCreateActionSet);
 +    HUD_FN(destroy_actions_, xrDestroyActionSet);
 +    HUD_FN(create_action_, xrCreateAction);
@@ -7533,27 +7604,18 @@ new file mode 100644
 +        !action("stick_click", XR_ACTION_TYPE_BOOLEAN_INPUT, stick_click_) ||
 +        !action("trackpad_force", XR_ACTION_TYPE_FLOAT_INPUT, trackpad_force_) || !action("grip_force", XR_ACTION_TYPE_FLOAT_INPUT, grip_force_))
 +        return false;
-+    std::vector<XrActionSuggestedBinding> bindings;
-+    for (unsigned i = 0; i < 2; ++i) {
-+        const std::string hand = i ? "/user/hand/right" : "/user/hand/left";
-+        for (const auto &pair : std::array<std::pair<XrAction, const char *>, 10>{{{hand_pose_, "/input/aim/pose"},{grip_pose_, "/input/grip/pose"},
-+                                                                                  {grip_, "/input/squeeze/value"},{grip_force_, "/input/squeeze/force"},
-+                                                                                  {trigger_, "/input/trigger/value"},
-+                                                                                  {stick_, "/input/thumbstick"},
-+                                                                                  {anchor_, "/input/a/click"},
-+                                                                                  {menu_, "/input/b/click"},{stick_click_, "/input/thumbstick/click"},{trackpad_force_, "/input/trackpad/force"}}}) {
-+            auto p = path(hand + pair.second);
-+            if (!p)
-+                return false;
-+            bindings.push_back({pair.first, p});
-+        }
-+    }
-+    XrInteractionProfileSuggestedBinding profile{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-+    profile.interactionProfile = path("/interaction_profiles/valve/index_controller");
-+    profile.countSuggestedBindings = std::uint32_t(bindings.size());
-+    profile.suggestedBindings = bindings.data();
-+    if (!profile.interactionProfile || XR_FAILED(suggest_(instance_, &profile)))
-+        return false;
++    if(!action("grip_click",XR_ACTION_TYPE_BOOLEAN_INPUT,grip_click_)||!action("trigger_click",XR_ACTION_TYPE_BOOLEAN_INPUT,trigger_click_)||!action("pad_click",XR_ACTION_TYPE_BOOLEAN_INPUT,pad_click_)||!action("pad_touch",XR_ACTION_TYPE_BOOLEAN_INPUT,pad_touch_))return false;
++    // Core 1.0 profiles only: no vendor extension dependency, no reserved system button.
++    const std::array<XrAction,unsigned(controllers::Slot::Count)> actions{hand_pose_,grip_pose_,grip_,grip_force_,trigger_,stick_,anchor_,menu_,stick_click_,trackpad_force_,grip_click_,trigger_click_,pad_click_,pad_touch_};
++    const auto supported=controllers::negotiate([&](const controllers::Profile& source){
++        std::vector<XrActionSuggestedBinding> bindings;
++        for(const auto& binding:source.bindings){auto target=path(binding.path);if(!target){SDL_Log("[b3xr-input] path rejected for %s",source.name);return false;}bindings.push_back({actions[unsigned(binding.slot)],target});}
++        XrInteractionProfileSuggestedBinding profile{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};profile.interactionProfile=path(source.path);profile.countSuggestedBindings=std::uint32_t(bindings.size());profile.suggestedBindings=bindings.data();
++        const auto result=profile.interactionProfile?suggest_(instance_,&profile):XR_ERROR_PATH_INVALID;
++        SDL_Log("[b3xr-input] suggested %s: result=%d bindings=%u",source.name,int(result),unsigned(bindings.size()));return XR_SUCCEEDED(result);
++    });
++    // A runtime rejecting a different hardware family must not disable Index or gamepad play.
++    if(!supported.accepted){SDL_Log("[b3xr-input] no core controller profile accepted; gamepad/head tracking remain available");return false;}
 +    XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
 +    attach.countActionSets = 1;
 +    attach.actionSets = &hud_actions_;
@@ -7577,12 +7639,22 @@ new file mode 100644
 +    return result;
 +}
 +void SdlSession::poll_hud_actions(Frame &frame) {
++    frame.hands={};
 +    XrActiveActionSet active{hud_actions_, XR_NULL_PATH};
 +    XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
 +    sync.countActiveActionSets = 1;
 +    sync.activeActionSets = &active;
 +    if (sync_(handle_, &sync) != XR_SUCCESS)
 +        return;
++    if(profile_refresh_){
++        for(unsigned i=0;i<2;++i){XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};
++            if(XR_SUCCEEDED(current_profile_(handle_,hand_paths_[i],&state))&&state.interactionProfile!=current_profiles_[i]){current_profiles_[i]=state.interactionProfile;pad_buttons_[i].reset();char text[XR_MAX_PATH_LENGTH]{};std::uint32_t size=0;
++                if(state.interactionProfile&&XR_SUCCEEDED(path_string_(instance_,state.interactionProfile,sizeof(text),&size,text)))SDL_Log("[b3xr-input] %s active profile: %s",i?"right":"left",text);
++                else SDL_Log("[b3xr-input] %s controller unbound/disconnected",i?"right":"left");
++            }
++        }
++        profile_refresh_=false;
++    }
 +    for (unsigned i = 0; i < 2; ++i) {
 +        XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};
 +        g.subactionPath = hand_paths_[i];
@@ -7612,17 +7684,17 @@ new file mode 100644
 +        auto scalar = [&](XrAction a) {
 +            g.action = a;
 +            XrActionStateFloat v{XR_TYPE_ACTION_STATE_FLOAT};
-+            return XR_SUCCEEDED(float_state_(handle_, &g, &v)) && v.isActive ? v.currentState : 0.f;
++            return XR_SUCCEEDED(float_state_(handle_, &g, &v)) && v.isActive ? controllers::scalar(v.currentState) : 0.f;
 +        };
 +        auto button = [&](XrAction a) {
 +            g.action = a;
 +            XrActionStateBoolean v{XR_TYPE_ACTION_STATE_BOOLEAN};
 +            return XR_SUCCEEDED(bool_state_(handle_, &g, &v)) && v.isActive && v.currentState;
 +        };
-+        g.action=grip_force_;XrActionStateFloat force{XR_TYPE_ACTION_STATE_FLOAT};h.grip_force_active=XR_SUCCEEDED(float_state_(handle_,&g,&force))&&force.isActive;h.grip_force=h.grip_force_active?std::clamp(force.currentState,0.f,1.f):0.f;
-+        h.grip_value = std::clamp(scalar(grip_),0.f,1.f);
++        g.action=grip_force_;XrActionStateFloat force{XR_TYPE_ACTION_STATE_FLOAT};h.grip_force_active=XR_SUCCEEDED(float_state_(handle_,&g,&force))&&force.isActive;h.grip_force=h.grip_force_active?controllers::scalar(force.currentState):0.f;
++        h.grip_value = std::max(scalar(grip_),button(grip_click_)?1.f:0.f);
 +        h.grip = h.grip_value > .7f;
-+        h.trigger_value=std::clamp(scalar(trigger_),0.f,1.f);
++        h.trigger_value=std::max(scalar(trigger_),button(trigger_click_)?1.f:0.f);
 +        h.select = h.trigger_value > .7f;
 +        h.anchor = button(anchor_);
 +        h.menu = button(menu_);
@@ -7631,9 +7703,13 @@ new file mode 100644
 +        g.action = stick_;
 +        XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};
 +        if (XR_SUCCEEDED(stick_state_(handle_, &g, &stick)) && stick.isActive) {
-+            h.stick_x = stick.currentState.x;
-+            h.stick_y = stick.currentState.y;
++            h.stick_x = controllers::axis(stick.currentState.x);
++            h.stick_y = controllers::axis(stick.currentState.y);
 +        }
++        g.action=pad_click_;XrActionStateBoolean pad{XR_TYPE_ACTION_STATE_BOOLEAN};const bool has_pad=XR_SUCCEEDED(bool_state_(handle_,&g,&pad))&&pad.isActive;
++        const bool touched=has_pad&&button(pad_touch_);
++        const auto fallback=pad_buttons_[i].step(has_pad,pad.currentState,h.stick_y);h.anchor=h.anchor||fallback.anchor;h.stick_click=h.stick_click||fallback.stick_click;
++        if(has_pad){h.stick_x=controllers::pad_axis(h.stick_x,touched,pad.currentState);h.stick_y=controllers::pad_axis(h.stick_y,touched,pad.currentState);}
 +    }
 +}
 +
@@ -7643,7 +7719,7 @@ diff --git a/src/b3gfx/xr_sdl.h b/src/b3gfx/xr_sdl.h
 new file mode 100644
 --- /dev/null
 +++ b/src/b3gfx/xr_sdl.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,72 @@
 +#ifndef B3GFX_XR_SDL_H
 +#define B3GFX_XR_SDL_H
 +#ifdef B3_OPENXR
@@ -7651,6 +7727,7 @@ new file mode 100644
 +#include <SDL3/SDL.h>
 +#include <SDL3/SDL_openxr.h>
 +#include <memory>
++#include "b3gfx/xr_controller_profiles.h"
 +namespace b3gfx::xr {
 +// The GPU device owns the SDL-created instance. Session/spaces/chains must be destroyed before the GPU device.
 +class SdlSession {
@@ -7675,7 +7752,12 @@ new file mode 100644
 +    XrAction grip_pose_=XR_NULL_HANDLE,hand_pose_=XR_NULL_HANDLE,grip_=XR_NULL_HANDLE,trigger_=XR_NULL_HANDLE,stick_=XR_NULL_HANDLE,anchor_=XR_NULL_HANDLE,menu_=XR_NULL_HANDLE,stick_click_=XR_NULL_HANDLE,trackpad_force_=XR_NULL_HANDLE,grip_force_=XR_NULL_HANDLE;
 +    std::array<XrPath,2> hand_paths_{};
 +    std::array<XrSpace,2> hand_spaces_{},grip_spaces_{};
-+    bool hud_actions_ready_=false;
++    bool hud_actions_ready_=false,profile_refresh_=true;
++    XrAction grip_click_=XR_NULL_HANDLE,trigger_click_=XR_NULL_HANDLE,pad_click_=XR_NULL_HANDLE,pad_touch_=XR_NULL_HANDLE;
++    PFN_xrGetCurrentInteractionProfile current_profile_=nullptr;
++    PFN_xrPathToString path_string_=nullptr;
++    std::array<XrPath,2> current_profiles_{};
++    std::array<controllers::PadLatch,2> pad_buttons_{};
 +    PFN_xrStringToPath string_path_=nullptr;
 +    PFN_xrCreateActionSet create_actions_=nullptr;
 +    PFN_xrDestroyActionSet destroy_actions_=nullptr;
@@ -7714,7 +7796,7 @@ diff --git a/src/b3gfx/xr_session.cpp b/src/b3gfx/xr_session.cpp
 new file mode 100644
 --- /dev/null
 +++ b/src/b3gfx/xr_session.cpp
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,319 @@
 +#include "b3gfx/xr_session.h"
 +#ifdef B3_OPENXR
 +#include <cmath>
@@ -7815,6 +7897,9 @@ new file mode 100644
 +                    return Begin::kError;
 +                }
 +            }
++        } else if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
++            const auto& e=*reinterpret_cast<const XrEventDataInteractionProfileChanged*>(&event);
++            if(e.session==session_&&api_.profiles_changed)api_.profiles_changed();
 +        } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
 +            error("XR instance loss (no game quit requested)", XR_ERROR_INSTANCE_LOST, why);
 +            return Begin::kError;
@@ -8314,6 +8399,15 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      b3gfx::FrameParams sfp;
      bool shot_pending = false;   // mac5: F12 -- the next frame also drawn offscreen and saved as a PNG (screenshots/)
      // test builds: F10 (the native game) -- a bug report zip (include/b3report/bug_report.h) on the Desktop (else
+@@ -2564,7 +2614,7 @@
+     // the viewer's keys need Ctrl, and closing the window asks the game to end (native_play), the window going once
+     // the feed has ended (or after 15 s).
+     NativePad& npad = NativePad::instance();
+-    if (o.native_pad) npad.enable();
++    if (o.native_pad) {npad.enable();npad.physical_window(win);}
+     if (o.native_pad) pc_page.controls_start(o.controls_path);   // remap1: the bindings (controls.ini; none: the defaults)
+     if (o.native_audio) NativeAudio::instance().open();   // play1: the native game's sound (this thread: SDL's)
+     std::uint64_t close_deadline = 0;
 @@ -2582,7 +2632,9 @@
      GearIndicator gear_indicator;  // gearbox: the manual gearbox's gear (native_play)
      DriverLabels driver_labels;    // options3: DRIVER LABELS (native_play)
@@ -8372,7 +8466,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          npad.poll_gamepads();   // play1 (off without --native-pad)
          if (const std::uint64_t pe = npad.take_port_pad()) {   // rebind2: the shortcuts' gamepad bindings
              using b3native::input::PortAction;
-@@ -2718,9 +2794,87 @@
+@@ -2718,9 +2794,93 @@
              if (pe >> int(PortAction::Fullscreen) & 1) SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
              if (pe >> int(PortAction::HdTextures) & 1) notice.show(hd_key(*dev, pc_page.settings(), pc_page.ui_language(), "gamepad"), 1.5f);   // hdkey
          }
@@ -8381,13 +8475,18 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +            if(xr_editor.save(xr_layout_path)){if(close)xr_editor.commit();else xr_editor.accept_draft();xr_mod_menu.status="HUD SAVED / "+std::string(xrhudscope::name(xr_editor.save_scope));std::fprintf(stderr,"[b3xr-hud] saved camera=%d; car attachment resumes live after pause\n",xr_editor.profile);return true;}
 +            xr_mod_menu.status="HUD SAVE FAILED - DRAFT KEPT";std::fprintf(stderr,"[b3xr-hud] save failed; draft kept, gameplay anchors remain live\n");return false;
 +        };
++        if(npad.xr_menu())if(int physical=xrmenu::Menu::physical_page(xr_mod_menu.page);physical>=0){xr_mod_menu.physical_rows=npad.physical_rows(physical);xr_mod_menu.selected=std::clamp(xr_mod_menu.selected,0,int(xr_mod_menu.physical_rows.size())-1);}
 +        const unsigned xr_events=npad.take_xr_events();
++        if(xr_events&xrinput::Close)npad.physical_leave();
 +        if(xr_events&xrinput::CameraChanged){persist_hud(false);xr_mod_menu.values.camera.mode=static_cast<xrcamera::Mode>(npad.xr_camera());xr_edit_frozen=false;std::fprintf(stderr,"[b3xr-camera] Y cycle: native slot=%d -> %s\n",xr_native_slot,xrcamera::name(xr_mod_menu.values.camera.mode));}
 +        if(xr_events&xrinput::Open){xr_race_hud=xr_race_preview.snapshot();xr_mod_menu.page=xrmenu::Page::Home;xr_mod_menu.selected=0;std::fprintf(stderr,"[b3xr-menu] OPEN from paused gamepad Y\n");}
 +        if(xr_editor.editing&&(xr_events&xrinput::Back)){xr_editor.cancel();xr_edit_frozen=false;npad.xr_open_menu();xr_mod_menu.page=xrmenu::Page::Hud;xr_mod_menu.selected=0;xr_mod_menu.status="HUD DRAFT CANCELLED";}
 +        else if(npad.xr_menu()&&(xr_events&255)){
-+            const auto previous=xr_mod_menu.values;const auto action=xr_mod_menu.input(xr_events&255);
-+            if(action==xrmenu::Action::Changed){std::string error;
++            const auto previous=xr_mod_menu.values;const auto previous_page=xr_mod_menu.page;const auto action=xr_mod_menu.input(xr_events&255);
++            npad.physical_transition(xrmenu::Menu::physical_page(previous_page),xrmenu::Menu::physical_page(xr_mod_menu.page));
++            if(xrmenu::Menu::physical_page(previous_page)>=0&&xrmenu::Menu::physical_page(xr_mod_menu.page)<0)npad.physical_leave();
++            if(action==xrmenu::Action::PhysicalInput){xr_mod_menu.status=npad.physical_action(xrmenu::Menu::physical_page(xr_mod_menu.page),xr_mod_menu.selected,xr_events&255,photo.game_paused());}
++            else if(action==xrmenu::Action::Changed){std::string error;
 +                if(previous.hud_scope!=xr_mod_menu.values.hud_scope&&!persist_hud(false)){xr_mod_menu.values=previous;continue;}
 +                if(xr_mod_menu.page==xrmenu::Page::WheelPosition&&xrdrive::WheelPosition::read(previous)!=xrdrive::WheelPosition::read(xr_mod_menu.values)&&!save_wheel()){xr_mod_menu.values=previous;xr_mod_menu.status="WHEEL SAVE FAILED / PREVIOUS KEPT";continue;}
 +                if(xrmenu::save(xr_settings_dir,xr_mod_menu.values,error)){
@@ -8416,7 +8515,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +                    if(action==xrmenu::Action::ResetCar){xr_mod_menu.values.camera.hood=xr_launch_camera.hood;xr_mod_menu.values.camera.driver=xr_launch_camera.driver;}
 +                    xr_mod_menu.status=found?"SAVED CAR POSITIONS LOADED":"LAUNCH POSITIONS LOADED - SAVE CAR TO KEEP";}
 +            }
-+            else if(action==xrmenu::Action::Close){if(xr_mod_menu.values.hud_autosave&&xr_editor.draft)persist_hud(false);npad.xr_close_menu();std::fprintf(stderr,"[b3xr-menu] CLOSED; native pause remains\n");}
++            else if(action==xrmenu::Action::Close){npad.physical_leave();if(xr_mod_menu.values.hud_autosave&&xr_editor.draft)persist_hud(false);npad.xr_close_menu();std::fprintf(stderr,"[b3xr-menu] CLOSED; native pause remains\n");}
 +            else if(action==xrmenu::Action::CalibrateWheel){xr_calibration_menu_pending=true;xr_mod_menu.status="CALIBRATING PAUSED WHEEL - RELEASE TRIGGERS";}
 +            else if(action==xrmenu::Action::Recenter){xr_wheel.reset();xr_editor.discontinuity();xr_edit_frozen=false;dev->recenter_xr();xr_mod_menu.status="HEADSET AND MENU RECENTERED";}
 +            else if(action==xrmenu::Action::BrowseHud){
@@ -8454,6 +8553,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +            else if(action==xrmenu::Action::ResetHud){xr_editor.begin_draft();xr_editor.reset_profile();xr_editor.dirty=true;if(xr_mod_menu.values.hud_autosave)persist_hud(false);else xr_mod_menu.status="HUD DRAFT RESET - SELECT SAVE TO KEEP";}
 +        }
 +        xr_camera=xr_mod_menu.values.camera;xr_hud_visible=xr_mod_menu.values.hud;
++        if(npad.xr_menu()&&(xr_events&255))if(int physical=xrmenu::Menu::physical_page(xr_mod_menu.page);physical>=0)xr_mod_menu.physical_rows=npad.physical_rows(physical);
          for (const std::uint32_t p : npad.take_hd_presses())   // hdkey: a script's key (native_play --keys)
              notice.show(hd_key(*dev, pc_page.settings(), pc_page.ui_language(), "script, poll " + std::to_string(p)), 1.5f);
 -        // mac5 (remaster-features §3): the prompts follow the device in use (or BUTTON PROMPTS' choice)
@@ -8461,7 +8561,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          ls.view.prompt_device = prompt_resolve(prompts_setting, npad.device());
          ls.view.prompt_keys = npad.prompt_keys(ls.view.prompt_device);   // the keyboard's caps; remap1: a pad's moved buttons
          pc_page.set_prompts(ls.view.prompt_device, ls.view.prompt_keys);
-@@ -2756,6 +2910,7 @@
+@@ -2756,6 +2916,7 @@
          }
          if (loop_stage == 0) sl.enter("first scene update");
          { B3PERF_SCOPE(kSceneUpdate); ls.update(*dev); }
@@ -8469,7 +8569,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          scene_epoch().fetch_add(1, std::memory_order_release);   // loadlag1: a pass with the feed drained (fastforward.h)
          ls.probe_traffic();   // traffic-popin (B3_TRAFFIC_PROBE=1)
          ls.ghosts();   // ghost1
-@@ -2780,7 +2935,7 @@
+@@ -2780,7 +2941,7 @@
              npad.set_trigger_game(1, tg[1]);
          }
          if (loop_stage == 0) sl.enter("first frame draw");
@@ -8478,7 +8578,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          b3perf::Scope drawlist_scope(b3perf::kDrawList);   // perf3: to the draw_frame call below
          if (ls.feed.state() == LiveFeed::State::kEnded) {
              // nofallback1: a game that stopped on a missing function keeps its window (the message, F10) until it is closed
-@@ -2807,10 +2962,58 @@
+@@ -2807,10 +2968,58 @@
              running = false;
          }
          if (close_deadline) { SDL_Delay(5); continue; }   // hidden: only the feed until the session ends
@@ -8539,7 +8639,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          const bool photo_on = npad.enabled() && photo.active();
          if (photo_on != photo_was) {   // photo mode: the mouse looks around (relative mode) while it is on
              SDL_SetWindowRelativeMouseMode(win, photo_on);
-@@ -2818,12 +3021,29 @@
+@@ -2818,12 +3027,29 @@
          }
          const float photo_dt = photo_ns ? float(double(now - photo_ns) * 1e-9) : 0.0f;
          photo_ns = now;
@@ -8570,7 +8670,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
              }
              // stutter: the shown game time against the wall clock (race frames; a fast load's frames start it afresh), and
              // each new tick's latch stamp interval. motionend: not once the session has ended (the window shows its last
-@@ -2840,7 +3060,181 @@
+@@ -2840,7 +3066,181 @@
                  photo.dof(pcam, ls.player_car(f), fp.view_proj, fp.dof);   // photo2: the depth of field (off unless turned on)
                  photo.motion(pcam, f.vehicles, fp.motion);   // photoblur: the motion blur (off unless turned on)
                  photo_drawn = true;
@@ -8753,7 +8853,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
                  const float a = float(w) / float(h > 0 ? h : 1);
                  ls.view.split_frame(*dev, f, ls.feed.models().heads, ls.feed.models().hud.textures, game_cull, fog, specular, w, h, 2.0f * a, a,
                                      views, sfp, items);
-@@ -2864,9 +3258,13 @@
+@@ -2864,9 +3264,13 @@
          if (npad.enabled()) photo.set_scene(drawn && !f.split && f.cam.valid && !pc_page.active());   // photo mode: a race picture
          GarageCam::instance().set_blocked(pc_page.active() || photo.active());   // garagecam1: the stick is the page's / photo mode's then
          OrbitCam::instance().set_blocked(pc_page.active() || photo.active());    // orbitcam1
@@ -8768,7 +8868,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
              // clock is at (the same delay as a race)
              double x = display_x(clock, ls.feed, o, delay, now);
              if (const long hold = ls.hold_before_race(); hold >= 0) x = std::min(x, double(hold));   // loadlag1
-@@ -3013,6 +3411,11 @@
+@@ -3013,6 +3417,11 @@
                  const char* docs = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
                  in.out_dir = b3port::report_folder({desk ? std::filesystem::path(desk) : std::filesystem::path(),
                                                      docs ? std::filesystem::path(docs) : std::filesystem::path(), in.pref});
@@ -8780,7 +8880,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
                  in.system_info = b3port::system_info(gpu_desc, false);
                  in.origin = "the game (F10)";
                  std::printf("[b3live] F10: a bug report into %s\n", in.out_dir.string().c_str());
-@@ -3127,8 +3530,40 @@
+@@ -3127,8 +3536,40 @@
              if (all || s == b3replay::PerfBisect::kSunCorona) { fp.sun_sprites.clear(); fp.sun_occlusion = false; }
              if (all || s == b3replay::PerfBisect::kPostGame) fp.post_game = true;
          }
@@ -8823,7 +8923,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          if (shown) {
              window_away().store(false, std::memory_order_relaxed);   // scenewait
              if (no_frame_n > 0) std::printf("[b3live] frames shown again (after %llu not shown)\n", static_cast<unsigned long long>(no_frame_n));
-@@ -3195,7 +3630,7 @@
+@@ -3195,7 +3636,7 @@
          }
          // slowcpu (game_behind.h): while the game is behind real time, no faster than the game (else the player's limit)
          const double limit_fps = behind_limit(max_fps, game_behind().load(std::memory_order_relaxed));
@@ -8941,7 +9041,23 @@ diff --git a/src/b3replay/main.cpp b/src/b3replay/main.cpp
 diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
 --- a/src/b3replay/nativepad.cpp
 +++ b/src/b3replay/nativepad.cpp
-@@ -301,6 +301,7 @@
+@@ -71,6 +71,7 @@
+ 
+ void NativePad::enable() {
+     if (enabled_.exchange(true)) return;
++    physical_wheel_.configure_environment();
+     if (const char* e = std::getenv("B3NATIVE_TEST_PAD"); e && *e) {   // padlayout: a scripted pad (checks only)
+         const std::string v = e;
+         const int t = v == "xbox" ? int(SDL_GAMEPAD_TYPE_XBOXONE) : v == "ps" ? int(SDL_GAMEPAD_TYPE_PS5)
+@@ -89,6 +90,7 @@
+     if (!enabled_) return false;
+     switch (e.type) {
+     case SDL_EVENT_GAMEPAD_ADDED: {
++        if(burnout::physical::wheel_device(e.gdevice.which)||physical_wheel_.selected_device(e.gdevice.which)){std::fprintf(stderr,"[b3wheel] wheel excluded from generic gamepad/rumble route; use calibrated physical input\n");return true;}
+         if (SDL_Gamepad* g = SDL_OpenGamepad(e.gdevice.which)) {
+             std::lock_guard<std::mutex> l(mu_);
+             open_.push_back(g);
+@@ -301,12 +303,14 @@
  
  void NativePad::poll_gamepads() {
      if (!enabled_) return;
@@ -8949,7 +9065,14 @@ diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
      PhotoPad photo;   // photo mode (photomode.h): the sticks, triggers and buttons as they are, L3 / R3 too
      std::unique_lock<std::mutex> l(mu_);
      std::array<std::uint8_t, 32> all = b3native::input::neutral_sample();
-@@ -333,6 +334,7 @@
+     std::array<std::uint8_t, 32> two = b3native::input::neutral_sample();
+     std::array<float, b3native::input::kPortActions> port_amt{};   // rebind2
+     const double t = now_s();
++    physical_wheel_.update(t,b3gfx::xr::effective_focus(focused_.load(),true)&&!xr_paused_.load()&&!xr_foreign_.load()&&!xr_menu_.load()&&!xr_editor_.load()&&capture_==0,xr_paused_.load());
+     std::vector<std::pair<SDL_Gamepad*, int>> ports;   // rumble1: each pad's port (0 player 1's, 1 player 2's)
+     float garage_x = 0, garage_y = 0;                  // garagecam1: player 1's right stick (the pad pushed furthest)
+     float orbit_x[2] = {}, orbit_y[2] = {};            // orbitcam1: each player's free right stick (the pad pushed furthest)
+@@ -333,6 +337,7 @@
          if (p1) tracker_.axis(device_of(id), past_half, t);
          if (past_half) pad_used(id);   // padlayout
          b3native::input::GamepadState s = b3native::input::gamepad_state(g);
@@ -8957,7 +9080,7 @@ diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
          {   // pad1: gyro steering (opt-in, per player; off: s untouched, the report as before)
              const b3native::input::GyroControls& gy = controls_.player[p1 ? 0 : 1].gyro;
              Motion& m = motion_of(id);
-@@ -523,6 +525,8 @@
+@@ -523,6 +528,8 @@
              party_pad_prev_[2] = ai;
          }
      }
@@ -8966,7 +9089,15 @@ diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
      have_pad2_ = seats_.port2_connected();
      pad2_ = two;
      have_pads_ = seats_.any_player1_pad();   // (one pad or none: !open_.empty(), as before pad2)
-@@ -712,9 +716,39 @@
+@@ -673,6 +680,7 @@
+ 
+ std::array<std::uint8_t, 32> NativePad::sample(float dt) {
+     std::lock_guard<std::mutex> l(mu_);
++    physical_wheel_.poll_game_input(now_s());
+     keys_.step(dt);
+     keys2_.step(dt);   // remap1: player 2's keys (none by default: neutral)
+     ++taken_;
+@@ -712,9 +720,53 @@
                      static_cast<unsigned long long>(taken_.load()));
          std::fflush(stdout);
      }
@@ -8981,10 +9112,22 @@ diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
 +    const bool controller_allowed=xr_controller_gate_.allow(controllers,xr_on_.load()&&!xr_foreign_.load()&&!xr_editor_.load()&&capture_==0,controller_driving);
 +    const int controller_status=!xrinput::valid_controller(controllers)?0:!controller_allowed?1:controller_driving?3:2;
 +    if(controller_status!=xr_controller_status_){xr_controller_status_=controller_status;std::fprintf(stderr,"[b3xr-input] state=%d (0 inactive/stale/off, 1 release controls/context blocked, 2 menu ready, 3 driving ready); pedals independent of wheel grip\n",controller_status);}
++    const bool wheel_scene_fresh=std::isfinite(scene_age)&&scene_age>=0&&scene_age<.15;
++    const auto& wheel_scene=xr_scene_.wheel;
++    burnout::physical::DriveContext wheel_context;
++    wheel_context.permitted=b3gfx::xr::effective_focus(focused_.load(),true)&&!xr_paused_.load()&&!xr_foreign_.load()&&!xr_editor_.load()&&!xr_menu_.load()&&capture_==0;
++    wheel_context.fresh=wheel_scene_fresh&&(xr_scene_.known||wheel_scene.blocked);
++    wheel_context.blocked=wheel_scene.blocked;
++    wheel_context.native_drive=keys_.driving()&&!xr_hold_.load();
++    wheel_context.driving=(controller_driving||keys_.driving()||wheel_scene.crashed)&&!xr_hold_.load()&&!wheel_scene.held;
++    wheel_context.session=wheel_scene.world?wheel_scene.session:0;wheel_context.car=wheel_scene.car;
++    physical_wheel_.begin_frame(wheel_context,now_s());const bool physical_driving=physical_wheel_.driving();
++    const bool physical_crash=wheel_scene_fresh&&wheel_scene.crashed;
 +    // Crash aftertouch keeps its original native stick encoding. Road X is composed once below.
 +    xrinput::apply_controller(delivered,controllers,controller_allowed,controller_driving,!crash_context);
++    const unsigned physical_raw=physical_wheel_.buttons(delivered,now_s(),b3gfx::xr::effective_focus(focused_.load(),true)&&!xr_foreign_.load()&&!xr_editor_.load()&&capture_==0,physical_driving,xr_paused_.load(),xr_menu_.load());
 +    const unsigned controller_raw=controller_allowed?xrinput::controller_menu_raw(controllers,controller_driving):0u;
-+    const unsigned events=xr_route_.step(delivered,xr_raw_.load()|controller_raw|(test_pad_type_>=0?xrinput::buttons(test_pad_):0u),xr_on_.load(),controller_driving,xr_paused_.load(),xr_foreign_.load()||capture_!=0,xr_editor_.load(),xr_slot_.load(),choice,dt);
++    const unsigned events=xr_route_.step(delivered,xr_raw_.load()|controller_raw|physical_raw|(test_pad_type_>=0?xrinput::buttons(test_pad_):0u),xr_on_.load(),controller_driving,xr_paused_.load(),xr_foreign_.load()||capture_!=0,xr_editor_.load(),xr_slot_.load(),choice,dt);
 +    xr_choice_=choice;xr_menu_=xr_route_.open;xr_hold_=xr_route_.holds(xr_editor_.load());xr_events_.fetch_or(events);
 +    // Only the left-X byte is offered, after all original input composition. Any stick/key steering takes priority.
 +    const double age=now_s()-xr_steer_stamp_;
@@ -8994,6 +9137,7 @@ diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
 +    const auto road=xr_handover_.step(road_allowed,xr_steer_active_,xr_steer_value_,age,stick_allowed,controllers.x,now_s()-xr_controller_stamp_,dt,xr_steering_options_);
 +    if(xr_steering_options_.game_domain)xrinput::apply_steering_command(delivered,road.value,road.active);
 +    else xrinput::apply_steering(delivered,road.value,0,road.active);
++    physical_wheel_.apply(delivered,now_s(),b3gfx::xr::effective_focus(focused_.load(),true)&&!xr_paused_.load()&&!xr_foreign_.load()&&!xr_hold_.load()&&!xr_editor_.load()&&capture_==0,road.active&&road.source==xrinput::SteeringSource::Wheel,physical_crash);
 +    const int source=int(road.source);const bool source_changed=source!=xr_steering_source_;xr_steering_source_=source;
 +    const double log_now=now_s();if(xr_steering_options_.diagnostics&&(source_changed||(controller_driving&&xr_on_.load()&&log_now-xr_steering_log_stamp_>=1))){xr_steering_log_stamp_=log_now;std::fprintf(stderr,"[b3xr-steering] source=%s native=%d native_pedals=%d crash=%d wheel=%d wheel_value=%.4f stick_raw=%.4f stick_travel=%.4f target_game=%.4f byte=%u estimated_game=%.4f domain=%s\n",xrinput::native_steering_present(last_)?"GAMEPAD / KEYBOARD":crash_context?"CRASH DIRECT":xrinput::steering_source(road.source),xrinput::native_steering_present(last_),xrinput::native_motion_present(last_),crash_context,xr_steer_active_,xr_steer_value_,controllers.x,xr_steering_options_.stick.travel(controllers.x),road.value,unsigned(delivered[4]),xrinput::native_steering_byte(delivered[4]),xr_steering_options_.game_domain?"game-command":"legacy-axis");}
 +    if(crash_context&&controller_allowed){unsigned bits=(controllers.gameplay&((1u<<11)|(1u<<9)))|((delivered[1]&8)?0u:1u)|((delivered[1]&2)?0u:2u);if(bits!=xr_crash_report_){xr_crash_report_=bits;std::fprintf(stderr,"[b3xr-crash-input] request R1=%d R2=%d; delivered R1=%d R2=%d; stick=(%.2f,%.2f); wheel-X suppressed for aftertouch\n",bool(controllers.gameplay&(1u<<11)),bool(controllers.gameplay&(1u<<9)),!(delivered[1]&8),!(delivered[1]&2),controllers.x,controllers.y);}}else xr_crash_report_=~0u;
@@ -9002,6 +9146,7 @@ diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
 +
 +void NativePad::xr_steering_options(xrinput::SteeringOptions options){std::lock_guard<std::mutex> lock(mu_);if(options.valid())xr_steering_options_=options;}
 +void NativePad::xr_scene_context(xrinput::SceneContext context){std::lock_guard<std::mutex> lock(mu_);xr_scene_=context;xr_scene_stamp_=now_s();}
++std::string NativePad::physical_action(int page,int row,unsigned events,bool paused){std::lock_guard<std::mutex> l(mu_);physical_wheel_.menu(page,row,events,paused,now_s());return physical_wheel_.status();}
 +void NativePad::xr_controllers(const xrinput::ControllerSample& sample){std::lock_guard<std::mutex> lock(mu_);xr_controllers_.publish(sample);xr_controller_stamp_=now_s();}
 +void NativePad::xr_steering(float value,bool active){
 +    std::lock_guard<std::mutex> lock(mu_);xr_steer_active_=active&&std::isfinite(value);xr_steer_value_=xr_steer_active_?std::clamp(value,-1.f,1.f):0;xr_steer_stamp_=now_s();
@@ -9012,26 +9157,36 @@ diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
 diff --git a/src/b3replay/nativepad.h b/src/b3replay/nativepad.h
 --- a/src/b3replay/nativepad.h
 +++ b/src/b3replay/nativepad.h
-@@ -29,10 +29,15 @@
+@@ -29,10 +29,17 @@
  #include "../native/pad_gyro.h"
  #include "../native/pad_triggers.h"
  #include "prompts.h"
 +#include "xr_input.h"
 +#include "xr_gameplay.h"
 +#include "xr_steering.h"
++#include "physical_wheel/runtime.h"
  
  namespace b3replay {
  
  class NativePad {
++    burnout::physical::Runtime physical_wheel_;
 +    xrinput::SteeringHandover xr_handover_;xrinput::SteeringOptions xr_steering_options_;std::atomic<int> xr_steering_source_{-1};double xr_steering_log_stamp_=0;
 +    xrinput::SceneContext xr_scene_;double xr_scene_stamp_=0;unsigned xr_crash_report_=~0u;
  public:
      static NativePad& instance();
  
-@@ -45,6 +50,20 @@
+@@ -44,7 +51,27 @@
+     bool handle(const SDL_Event& e);
      // Window thread, once per frame: the open gamepads' state -> their merged report.
      void poll_gamepads();
- 
+-
++    void physical_window(SDL_Window* w){std::lock_guard<std::mutex> l(mu_);physical_wheel_.window(w);}
++    std::vector<std::string> physical_rows(int page){std::lock_guard<std::mutex> l(mu_);return physical_wheel_.rows(page);}
++    std::string physical_action(int page,int row,unsigned events,bool paused);
++    void physical_transition(int before,int after){std::lock_guard<std::mutex> l(mu_);physical_wheel_.page_transition(before,after);}
++    void physical_leave(){std::lock_guard<std::mutex> l(mu_);physical_wheel_.leave();}
++
++
 +    // XR routing consumes only Y camera steps or paused-menu input; all other driving input is unchanged.
 +    void xr_context(bool enabled,bool paused,bool foreign,int native_slot,bool editor){xr_on_=enabled;xr_paused_=paused;xr_foreign_=foreign;xr_slot_=native_slot;xr_editor_=editor;}
 +    void xr_steering(float value,bool active);
@@ -9049,7 +9204,7 @@ diff --git a/src/b3replay/nativepad.h b/src/b3replay/nativepad.h
      // Game thread: the report for this VBlank (keys composed with the gamepads); the ramp advances by dt seconds.
      std::array<std::uint8_t, 32> sample(float dt);
      // pad2 (local 2-player): port 2's report for this VBlank into `out` -- the second gamepad's (input_keys.h PadSeats:
-@@ -206,7 +225,7 @@
+@@ -206,7 +233,7 @@
      // Ctrl / GUI held, and that modifier is not itself bound to anything: a window shortcut, not a game key
      bool shortcut_mods(unsigned sdl_mod) const;
  
@@ -9058,7 +9213,7 @@ diff --git a/src/b3replay/nativepad.h b/src/b3replay/nativepad.h
      // click or the wheel counts as the keyboard for the prompts (the key caps stay while the mouse is used), a key or a
      // pad button hides the cursor. Scripted (b3r_pad_mouse): kind 0 move to (x, y), 1 button n down, 2 up, 3 wheel n.
      void mouse(int kind, float x, float y, int n);
-@@ -224,6 +243,12 @@
+@@ -224,6 +251,12 @@
      int take_text(char* out, int max);
  
  private:
@@ -9071,6 +9226,786 @@ diff --git a/src/b3replay/nativepad.h b/src/b3replay/nativepad.h
      std::array<std::uint8_t, 32> last_{};
      mutable std::mutex mu_;
      b3native::input::KeyPad keys_;
+diff --git a/src/b3replay/physical_wheel/calibration.h b/src/b3replay/physical_wheel/calibration.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/calibration.h
+@@ -0,0 +1,130 @@
++// SPDX-License-Identifier: MIT
++// Offline foundation only: no device APIs, game integration, button mapping or motor output.
++#pragma once
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <string>
++#include <utility>
++#include <vector>
++namespace burnout::physical {
++inline bool axis_value(double v) { return std::isfinite(v) && v >= -1 && v <= 1; }
++struct Steering {
++    int axis = -1;
++    double centre = 0, left = -1, right = 1;
++    double deadzone = .03, gain = 1.5, response = 1;
++    bool valid() const {
++        return axis >= 0 && axis < 64 && axis_value(centre) && axis_value(left) && axis_value(right) &&
++               (left-centre)*(right-centre) < 0 && std::abs(left-centre) >= .1 && std::abs(right-centre) >= .1 &&
++               std::isfinite(deadzone) && deadzone >= 0 && deadzone <= .2 &&
++               std::isfinite(gain) && gain >= .25 && gain <= 2 &&
++               std::isfinite(response) && response >= .5 && response <= 3;
++    }
++    double value(double raw) const {
++        if(!valid() || !axis_value(raw)) return 0;
++        const double d = raw-centre;
++        const double signed_axis = d*(right-centre) >= 0 ? d/(right-centre) : -d/(left-centre);
++        const double magnitude = std::clamp((std::abs(signed_axis)-deadzone)/(1-deadzone),0.,1.);
++        return std::copysign(std::min(1.,gain*std::pow(magnitude,response)),signed_axis);
++    }
++};
++struct Pedal {
++    int axis = -1; // Unassigned is explicit, and always yields zero.
++    double rest = -1, pressed = 1;
++    bool valid() const {
++        return axis == -1 || (axis >= 0 && axis < 64 && axis_value(rest) && axis_value(pressed) && std::abs(pressed-rest) >= .1);
++    }
++    double value(double raw) const {
++        return axis >= 0 && valid() && axis_value(raw) ? std::clamp((raw-rest)/(pressed-rest),0.,1.) : 0;
++    }
++};
++struct Config {
++    std::string device;
++    Steering steering;
++    Pedal throttle, brake;
++    bool valid() const {
++        if(device.empty() || device.size()>128 || !steering.valid() || !throttle.valid() || !brake.valid()) return false;
++        for(unsigned char c:device) if(c<32 || c==127) return false;
++        // Shared/combined pedal axes need a separate explicit calibration model.
++        return (throttle.axis<0 || throttle.axis!=steering.axis) && (brake.axis<0 || brake.axis!=steering.axis) &&
++               (throttle.axis<0 || brake.axis<0 || throttle.axis!=brake.axis);
++    }
++};
++struct Snapshot {
++    std::string device;
++    bool connected = false;
++    std::uint64_t sequence = 0;
++    double sampled_at = 0; // Caller monotonic seconds. Replayed samples cannot advance neutral arming.
++    std::vector<double> axes;
++};
++enum class Activation { Neutral,Fresh };
++enum class State { Disabled, InvalidConfiguration, InactiveContext, Disconnected, WrongDevice, Stale,
++                   InvalidData, ClockReset, AwaitArm, Neutralizing, Active };
++struct Intent {
++    bool active = false;
++    double steering = 0, throttle = 0, brake = 0;
++    State state = State::Disabled;
++};
++class Controller {
++public:
++    bool configure(Config next) {
++        config_=std::move(next);valid_=config_.valid();enabled_=false;clear();return valid_;
++    }
++    void enable(bool on) { enabled_=on;clear(); }
++    bool armed()const{return armed_;}
++    // Window-thread producer evidence; never arms input. Any observed device/data/time gap clears arming.
++    bool observe(const Snapshot& frame,double now){
++        const bool good=enabled_&&valid_&&frame.connected&&frame.device==config_.device&&std::isfinite(now)&&std::isfinite(frame.sampled_at)&&now>=frame.sampled_at&&now-frame.sampled_at<=.1&&frame.axes.size()<=64&&readable(frame,config_.steering.axis)&&readable(frame,config_.throttle.axis)&&readable(frame,config_.brake.axis);
++        if(!good||(producer_seen_&&(frame.sequence<=producer_sequence_||frame.sampled_at<producer_stamp_||frame.sampled_at-producer_stamp_>.1||now<producer_now_))){clear();return false;}
++        if(!producer_seen_)producer_start_=frame.sampled_at;producer_seen_=true;producer_sequence_=frame.sequence;producer_stamp_=frame.sampled_at;producer_now_=now;return true;
++    }
++    bool request_arm(Activation mode=Activation::Neutral) {
++        clear();activation_=mode;pending_=enabled_&&valid_;return pending_;
++    }
++    Intent poll(const Snapshot& frame,double now,bool gameplay_allowed) {
++        if(!enabled_) return fail(State::Disabled);
++        if(!valid_) return fail(State::InvalidConfiguration);
++        if(!gameplay_allowed) return fail(State::InactiveContext);
++        if(!frame.connected) return fail(State::Disconnected);
++        if(frame.device!=config_.device) return fail(State::WrongDevice);
++        if(!std::isfinite(now) || !std::isfinite(frame.sampled_at) || now<frame.sampled_at) return fail(State::ClockReset);
++        if(now-frame.sampled_at>.1) return fail(State::Stale);
++        if(frame.axes.size()>64 || !readable(frame,config_.steering.axis) ||
++           !readable(frame,config_.throttle.axis) || !readable(frame,config_.brake.axis)) return fail(State::InvalidData);
++        if(seen_ && (now<last_now_ || frame.sequence<last_sequence_ || frame.sampled_at<last_sample_)) return fail(State::ClockReset);
++        if(seen_ && frame.sampled_at-last_sample_>.1 && !(producer_seen_&&producer_start_<=last_sample_&&producer_sequence_==frame.sequence&&producer_stamp_==frame.sampled_at)) return fail(State::Stale);
++        if(seen_ && frame.sequence==last_sequence_) {
++            if(frame.sampled_at!=last_sample_ || frame.axes!=last_axes_) return fail(State::InvalidData);
++            last_now_=now;return last_; // Already processed; freshness was still checked above.
++        }
++        const double dt=seen_?std::min(.1,frame.sampled_at-last_sample_):0;
++        seen_=true;last_now_=now;last_sample_=frame.sampled_at;last_sequence_=frame.sequence;last_axes_=frame.axes;
++        Intent mapped{false,config_.steering.value(frame.axes[config_.steering.axis]),pedal(frame,config_.throttle),pedal(frame,config_.brake),State::AwaitArm};
++        if(!armed_) {
++            if(!pending_) return last_=Intent{false,0,0,0,State::AwaitArm};
++            if(activation_==Activation::Fresh){armed_=true;pending_=false;}else{
++            const bool neutral=std::abs(mapped.steering)<=.05 && mapped.throttle<=.02 && mapped.brake<=.02;
++            neutral_seconds_=neutral?neutral_seconds_+dt:0;
++            if(neutral_seconds_+1e-9<.25) return last_=Intent{false,0,0,0,State::Neutralizing};
++            armed_=true;pending_=false;
++            }
++        }
++        mapped.active=true;mapped.state=State::Active;return last_=mapped;
++    }
++private:
++    bool producer_seen_=false;std::uint64_t producer_sequence_=0;double producer_start_=0,producer_stamp_=0,producer_now_=0;
++    Activation activation_=Activation::Neutral;
++    Config config_;
++    bool valid_=false,enabled_=false,pending_=false,armed_=false,seen_=false;
++    double neutral_seconds_=0,last_now_=0,last_sample_=0;
++    std::uint64_t last_sequence_=0;
++    std::vector<double> last_axes_;
++    Intent last_;
++    static bool readable(const Snapshot& s,int index) {
++        return index<0 || (std::size_t(index)<s.axes.size() && axis_value(s.axes[std::size_t(index)]));
++    }
++    static double pedal(const Snapshot& s,const Pedal& p) { return p.axis<0?0:p.value(s.axes[std::size_t(p.axis)]); }
++    void clear() { activation_=Activation::Neutral;producer_seen_=false;producer_sequence_=0;producer_start_=producer_stamp_=producer_now_=0;pending_=armed_=seen_=false;neutral_seconds_=0;last_axes_.clear();last_={}; }
++    Intent fail(State state) { clear();last_.state=state;return last_; }
++};
++} // namespace burnout::physical
+diff --git a/src/b3replay/physical_wheel/continuity.h b/src/b3replay/physical_wheel/continuity.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/continuity.h
+@@ -0,0 +1,52 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <cstdint>
++#include <cmath>
++namespace burnout::physical {
++enum class Phase {Blocked,Driving,Hold};
++enum class ContextReason {HardBlock,SceneBlock,ChangedIdentity,Driving,SameRaceTransition,MissingTelemetry,NativeDriving};
++struct DriveContext {bool permitted=false,fresh=false,blocked=false,driving=false;std::uint64_t session=0,car=0;bool native_drive=false;};
++struct Decision {Phase phase=Phase::Blocked;ContextReason reason=ContextReason::HardBlock;bool reset=false,resumed=false;};
++class Continuity {
++ std::uint64_t session_=0,car_=0;double verified_=0,last_=0;bool established_=false,seen_=false;Phase phase_=Phase::Blocked;
++public:
++ void reset(){*this={};}
++ Decision step(DriveContext c,double now,bool armed){
++  const bool clock_bad=!std::isfinite(now)||now<0||(seen_&&now<last_);const bool gap=seen_&&now-last_>.1;const auto previous=phase_;
++  if(clock_bad||!c.permitted||(c.fresh&&c.blocked)){bool clear=armed||established_||phase_!=Phase::Blocked;reset();return {Phase::Blocked,c.blocked?ContextReason::SceneBlock:ContextReason::HardBlock,clear,false};}
++  seen_=true;last_=now;
++  // Positive game-thread accelerator-read context is authoritative when renderer metadata is late.
++  // Fresh explicit menu/replay blocks were handled above; stale visual menus cannot block live physics.
++  if(c.native_drive){
++   const bool changed=c.fresh&&c.session&&session_&&(session_!=c.session||(car_&&c.car&&car_!=c.car));
++   if(c.fresh&&c.session){session_=c.session;if(c.car)car_=c.car;verified_=now;established_=true;}
++   phase_=Phase::Driving;return {phase_,ContextReason::NativeDriving,changed,armed&&!changed&&(previous==Phase::Hold||gap)};
++  }
++  if(c.fresh&&c.session){
++   const bool changed=session_&&(session_!=c.session||(car_&&c.car&&car_!=c.car));
++   if(changed){established_=false;car_=0;phase_=Phase::Blocked;}
++   session_=c.session;if(c.car)car_=c.car;verified_=now;
++   if(c.driving){established_=true;phase_=Phase::Driving;return {phase_,changed?ContextReason::ChangedIdentity:ContextReason::Driving,changed,armed&&!changed&&(previous==Phase::Hold||gap)};}
++   if(armed&&established_&&!changed){phase_=Phase::Hold;return {phase_,ContextReason::SameRaceTransition,false,false};}
++   phase_=Phase::Blocked;return {phase_,changed?ContextReason::ChangedIdentity:ContextReason::SceneBlock,changed||previous!=phase_,false};
++  }
++  // Legacy frames may drive normally, but cannot establish a retention identity.
++  if(c.fresh&&c.driving&&!established_){phase_=Phase::Driving;return {phase_,ContextReason::Driving,false,false};}
++  // Missing metadata emits no input. A short input-only grace cannot cross an observed identity/menu boundary.
++  if(armed&&established_&&now>=verified_&&now-verified_<=.5){phase_=Phase::Hold;return {phase_,ContextReason::MissingTelemetry,false,false};}
++  phase_=Phase::Blocked;const bool clear=previous!=phase_||established_;session_=car_=0;established_=false;
++  return {phase_,ContextReason::MissingTelemetry,clear,false};
++ }
++};
++inline const char* phase_name(Phase p){return p==Phase::Driving?"DRIVING":p==Phase::Hold?"TRANSITION HOLD":"BLOCKED";}
++}
++
++namespace burnout::physical {
++class PollSchedule {
++ double completed_=-1;
++public:
++ void reset(){completed_=-1;}
++ bool due(double now)const{return std::isfinite(now)&&now>=0&&(completed_<0||now<completed_||now-completed_>=.008);}
++ void completed(double now){completed_=now;}
++};
++}
+diff --git a/src/b3replay/physical_wheel/controls.h b/src/b3replay/physical_wheel/controls.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/controls.h
+@@ -0,0 +1,76 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "wizard.h"
++#include "report.h"
++#include <optional>
++namespace burnout::physical {
++struct Options {
++ bool enabled=false;double smoothing_ms=20,limit=1,slew=12,gas_deadzone=.02,gas_gain=1,gas_curve=1,brake_deadzone=.02,brake_gain=1,brake_curve=1;std::array<int,6> buttons{-1,-1,-1,-1,-1,-1};std::array<int,8> extras{-1,-1,-1,-1,-1,-1,-1,-1};bool crash_aftertouch=false;double hardware_degrees=900,driving_degrees=270;bool diagnostics=false,game_poll=true;
++ bool valid()const{for(double v:{smoothing_ms,limit,slew,gas_deadzone,gas_gain,gas_curve,brake_deadzone,brake_gain,brake_curve,hardware_degrees,driving_degrees})if(!std::isfinite(v))return false;if(smoothing_ms<0||smoothing_ms>200||limit<.2||limit>1||slew<1||slew>20||gas_deadzone<0||gas_deadzone>.2||brake_deadzone<0||brake_deadzone>.2||gas_gain<.25||gas_gain>2||brake_gain<.25||brake_gain>2||gas_curve<.5||gas_curve>3||brake_curve<.5||brake_curve>3)return false;if(hardware_degrees<90||hardware_degrees>2520||driving_degrees<60||driving_degrees>hardware_degrees)return false;for(int n:buttons)if(n< -1||n>=128)return false;for(int n:extras)if(n< -1||n>=128)return false;for(int i=0;i<6;i++)for(int j=i+1;j<6;j++)if(buttons[i]>=0&&buttons[i]==buttons[j]&&((i<4&&j<4)||(i>=2&&j>=2)))return false;return true;}
++ static double pedal(double n,double deadzone,double gain,double curve){if(!std::isfinite(n))return 0;return std::clamp(gain*std::pow(std::clamp((n-deadzone)/(1-deadzone),0.,1.),curve),0.,1.);}
++};
++// Calibration spans the complete hardware axis. Driving range is a separate TOTAL angle.
++inline double physical_travel(double raw,const Steering& s){
++ if(!s.valid()||!axis_value(raw))return std::numeric_limits<double>::quiet_NaN();
++ const double d=raw-s.centre;return std::clamp(d*(s.right-s.centre)>=0?d/(s.right-s.centre):-d/(s.left-s.centre),-1.,1.);
++}
++inline double range_raw(double raw,const Steering& s,const Options& o){
++ const double travel=physical_travel(raw,s);if(!std::isfinite(travel)||!o.valid())return raw;
++ const double mapped=std::clamp(travel*o.hardware_degrees/o.driving_degrees,-1.,1.);
++ return s.centre+(mapped>=0?mapped*(s.right-s.centre):-mapped*(s.left-s.centre));
++}
++inline double steering_preview(double raw,const Steering& s,const Options& o){return std::clamp(s.value(range_raw(raw,s,o)),-o.limit,o.limit);}
++// Reuse storage in the live input loop; avoid allocating an axes vector per native-pad poll.
++inline void response_snapshot_into(const Snapshot& frame,const Profile& profile,const Options& o,Snapshot& out){
++ out=frame;const auto& steer=profile.config.steering;
++ if(steer.axis>=0&&std::size_t(steer.axis)<out.axes.size()&&axis_value(out.axes[steer.axis]))out.axes[steer.axis]=range_raw(out.axes[steer.axis],steer,o);
++ auto map=[&](const Pedal& p,double dz,double gain,double curve){if(p.axis>=0&&std::size_t(p.axis)<out.axes.size()&&axis_value(out.axes[p.axis])){double n=Options::pedal(p.value(out.axes[p.axis]),dz,gain,curve);out.axes[p.axis]=p.rest+n*(p.pressed-p.rest);}};
++ map(profile.config.throttle,o.gas_deadzone,o.gas_gain,o.gas_curve);map(profile.config.brake,o.brake_deadzone,o.brake_gain,o.brake_curve);
++}
++inline Snapshot response_snapshot(const Snapshot& frame,const Profile& profile,const Options& o){Snapshot out;response_snapshot_into(frame,profile,o,out);return out;}
++inline std::string encode_options(const Options& o){if(!o.valid())throw std::runtime_error("Invalid wheel options");std::ostringstream s;s.imbue(std::locale::classic());s<<std::setprecision(17)<<"B3WHEELCONTROL 1\nenabled "<<o.enabled<<"\nsteering "<<o.smoothing_ms<<' '<<o.limit<<' '<<o.slew<<"\nthrottle "<<o.gas_deadzone<<' '<<o.gas_gain<<' '<<o.gas_curve<<"\nbrake "<<o.brake_deadzone<<' '<<o.brake_gain<<' '<<o.brake_curve<<"\nbuttons";for(int n:o.buttons)s<<' '<<n;s<<"\nextras";for(int n:o.extras)s<<' '<<n;s<<"\naftertouch "<<o.crash_aftertouch<<"\nrange "<<o.hardware_degrees<<' '<<o.driving_degrees<<"\ndiagnostics "<<o.diagnostics<<"\npoll_game "<<o.game_poll<<'\n';return s.str();}
++inline bool decode_options(const std::string& text,Options& out){if(text.size()>16384)return false;std::istringstream in(text);in.imbue(std::locale::classic());std::string key;int version=0,enabled=0;Options next;if(!(in>>key>>version)||key!="B3WHEELCONTROL"||version!=1)return false;std::array<bool,10> seen{};while(in>>key){int k=key=="enabled"?0:key=="steering"?1:key=="throttle"?2:key=="brake"?3:key=="buttons"?4:key=="extras"?5:key=="aftertouch"?6:key=="range"?7:key=="diagnostics"?8:key=="poll_game"?9:-1;if(k<0||seen[k])return false;seen[k]=true;if(k==0){if(!(in>>enabled)||enabled<0||enabled>1)return false;next.enabled=enabled;}if(k==1&&!(in>>next.smoothing_ms>>next.limit>>next.slew))return false;if(k==2&&!(in>>next.gas_deadzone>>next.gas_gain>>next.gas_curve))return false;if(k==3&&!(in>>next.brake_deadzone>>next.brake_gain>>next.brake_curve))return false;if(k==4)for(int& n:next.buttons)if(!(in>>n))return false;if(k==5)for(int& n:next.extras)if(!(in>>n))return false;if(k==7&&!(in>>next.hardware_degrees>>next.driving_degrees))return false;if(k==9){int n;if(!(in>>n)||n<0||n>1)return false;next.game_poll=n;}if(k==8){int n;if(!(in>>n)||n<0||n>1)return false;next.diagnostics=n;}if(k==6){int n;if(!(in>>n)||n<0||n>1)return false;next.crash_aftertouch=n;}}if(!seen[7])next.driving_degrees=next.hardware_degrees;/* Legacy calibration/tuning is preserved. */if(!in.eof()||!next.valid()||!std::all_of(seen.begin(),seen.begin()+5,[](bool b){return b;}))return false;out=next;return true;}
++class Captures {
++ std::array<Snapshot,7> values_{};int count_=0;std::string device_;
++public:
++ std::array<int,3> axes{-1,-1,-1};bool active=false;std::optional<Profile> result;std::string error;
++ int step()const{return count_;}
++ static const char* prompt(int n){static const char* p[]={"CENTRE WHEEL / RELEASE ALL PEDALS","TURN TO FULL LEFT HARDWARE STOP","TURN TO FULL RIGHT HARDWARE STOP","RELEASE ALL PEDALS / CENTRE WHEEL","PRESS ACCELERATOR ONLY","RELEASE ALL PEDALS / CENTRE WHEEL","PRESS BRAKE ONLY","REVIEW - RELEASE PEDALS / CENTRE WHEEL"};return p[std::clamp(n,0,7)];}
++ void begin(const std::string& device){device_=device;count_=0;result.reset();error.clear();active=true;}
++ void cancel(){active=false;result.reset();count_=0;error.clear();}
++ void back(){if(count_>0)--count_;result.reset();}
++ bool rebuild(const std::optional<Profile>& previous={}){result.reset();if(count_!=7)return false;int s=axes[0]<0?identify_axis(values_[0].axes,values_[1].axes):axes[0],g=axes[1]<0?identify_axis(values_[3].axes,values_[4].axes,{s}):axes[1],b=axes[2]<0?identify_axis(values_[5].axes,values_[6].axes,{s,g}):axes[2];if(s<0||g<0||b<0){error="AMBIGUOUS AXES - SELECT MANUAL AXES / RECAPTURE";return false;}Wizard wizard;if(!wizard.begin(previous,device_,s,g,b,error))return false;for(const auto& v:values_)if(!wizard.capture(v,v.sampled_at,error))return false;Profile next;if(!wizard.finish(next,error))return false;result=next;error.clear();return true;}
++ bool capture(const Snapshot& s,double now,const std::optional<Profile>& previous={}){if(!active||count_>=7){error="START CALIBRATION FIRST";return false;}if(!s.connected||s.device!=device_||!std::isfinite(now)||now<s.sampled_at||now-s.sampled_at>.1||s.axes.empty()||s.axes.size()>64){error="NO FRESH SELECTED DEVICE SAMPLE";return false;}if(count_&&(s.sequence<=values_[count_-1].sequence||s.sampled_at<values_[count_-1].sampled_at)){error="WAIT FOR A NEW INPUT SAMPLE";return false;}values_[count_++]=s;if(count_==7)return rebuild(previous);return true;}
++ bool neutral_review(const Snapshot& s)const{if(!result||!s.connected||s.device!=result->config.device)return false;const auto& c=result->config;for(int n:{c.steering.axis,c.throttle.axis,c.brake.axis})if(n<0||std::size_t(n)>=s.axes.size()||!axis_value(s.axes[n]))return false;return std::abs(s.axes[c.steering.axis]-c.steering.centre)<.08&&std::abs(s.axes[c.throttle.axis]-c.throttle.rest)<.08&&std::abs(s.axes[c.brake.axis]-c.brake.rest)<.08;}
++};
++enum class ButtonContext{Blocked,Driving,Menu,VR};
++struct ButtonResult {unsigned raw=0;std::uint16_t pressed=0;};
++// Preserve row identities when devices arrive/disappear during in-game setup.
++template<class Device> inline void stabilize_devices(std::vector<Device>& fresh,const std::vector<Device>& previous){
++ auto stable=previous;for(auto& d:stable)d.present=false;
++ for(const auto& d:fresh){auto it=std::find_if(stable.begin(),stable.end(),[&](const auto& old){return old.key==d.key;});if(it!=stable.end())*it=d;else if(stable.size()<256)stable.push_back(d);}fresh=std::move(stable);
++}
++inline bool wheel_button_context(bool enabled,bool valid,bool same_calibration,bool selected_g920,bool driving,bool paused,bool vrmenu){return driving&&!paused&&!vrmenu?enabled&&valid&&same_calibration:(valid&&same_calibration)||selected_g920;}
++inline Options g920_xbox_preset(Options next,bool swap_menu_view=false){next.buttons={0,1,swap_menu_view?7:6,3,0,1};next.extras={2,9,swap_menu_view?6:7,2,3,5,4,swap_menu_view?6:7};next.crash_aftertouch=true;return next;}
++inline const char* g920_button_name(int n){static const char* names[]={"A","B","X","Y","RIGHT PADDLE / RB","LEFT PADDLE / LB","MENU (ALT: VIEW)","VIEW (ALT: MENU)","RSB","LSB","XBOX / RESERVED"};return n>=0&&n<11?names[n]:"CUSTOM / OPTIONAL";}
++struct ButtonGate {ButtonContext previous=ButtonContext::Blocked;bool armed=false;unsigned suppressed_discrete=0;void reset(){previous=ButtonContext::Blocked;armed=false;suppressed_discrete=0;}
++ void hold_discrete(const Options& o,const std::vector<bool>& b){for(unsigned i:{2u,3u})if(o.buttons[i]>=0&&std::size_t(o.buttons[i])<b.size()&&b[o.buttons[i]])suppressed_discrete|=1u<<i;}
++ ButtonResult step(const Options& options,const std::vector<bool>& states,unsigned hat,ButtonContext context){
++  ButtonResult out;if(!options.valid()||context==ButtonContext::Blocked){reset();return out;}
++  auto down=[&](int n){return n>=0&&std::size_t(n)<states.size()&&states[n];};
++  unsigned held=0;for(unsigned i=0;i<6;i++)if(down(options.buttons[i]))held|=1u<<i;
++  suppressed_discrete&=held;held&=~suppressed_discrete;
++  unsigned extra=0;for(unsigned i=0;i<8;i++)if(down(options.extras[i]))extra|=1u<<i;
++  if(context!=previous){previous=context;armed=false;}if(!armed){if(!held&&!extra&&!hat)armed=true;return out;}
++  auto press=[&](unsigned n){out.pressed|=std::uint16_t(1u<<n);};
++  if(context==ButtonContext::Driving){if(held&1)press(11);if(held&2)press(9);if(held&4)press(3);if(held&8){press(12);out.raw|=64;}if(extra&1)press(10);if(extra&2)press(1);if(extra&4)press(8);}
++  else{out.raw=hat&15;if(held&16){press(14);out.raw|=16;}if(held&32){press(12);out.raw|=32;}if(held&4)press(3);if(held&8){out.raw|=64;if(context!=ButtonContext::VR)press(13);}if(extra&8){press(15);out.raw|=128;}if(extra&16)press(13);if(extra&128)press(0);}
++  // D-pad and paddles remain available in native menus and crash/Impact Time.
++  if(extra&32)press(context==ButtonContext::Driving?15:10);if(extra&64)press(11);
++  if(hat&1)press(4);if(hat&2)press(6);if(hat&4)press(7);if(hat&8)press(5);
++  return out;
++ }
++};
++inline unsigned pov_hat(unsigned value){if((value&0xffff)==0xffff||value>=36000)return 0;unsigned q=((value+2250)/4500)%8;static const unsigned map[]={1,9,8,10,2,6,4,5};return map[q];}
++inline double range_axis(long value,long low,long high){if(high<=low)return std::numeric_limits<double>::quiet_NaN();return std::clamp((double(value)-low)/(double(high)-low)*2.-1.,-1.,1.);}
++}
+diff --git a/src/b3replay/physical_wheel/dinput_device.h b/src/b3replay/physical_wheel/dinput_device.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/dinput_device.h
+@@ -0,0 +1,38 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#ifndef DIRECTINPUT_VERSION
++#define DIRECTINPUT_VERSION 0x0800
++#endif
++#include <windows.h>
++#include <dinput.h>
++#include <SDL3/SDL.h>
++#include "controls.h"
++#include <cstring>
++namespace burnout::physical {
++struct DeviceInfo {std::string key,name,backend;SDL_JoystickID sdl=0;GUID guid{};unsigned vendor=0,product=0;bool present=true;bool g920()const{return vendor==0x046d&&product==0xc262;};};
++inline std::string utf8(const wchar_t* w){int n=WideCharToMultiByte(CP_UTF8,0,w,-1,nullptr,0,nullptr,nullptr);if(n<=1)return "UNKNOWN";std::string s(n,'\0');WideCharToMultiByte(CP_UTF8,0,w,-1,s.data(),n,nullptr,nullptr);s.pop_back();return s;}
++inline std::string di_key(const GUID& guid){const auto* bytes=reinterpret_cast<const unsigned char*>(&guid);std::ostringstream s;s<<"DI8:"<<std::hex<<std::setfill('0');for(unsigned i=0;i<sizeof guid;i++)s<<std::setw(2)<<unsigned(bytes[i]);return s.str();}
++class DirectDevice {
++ IDirectInput8W* input_=nullptr;IDirectInputDevice8W* device_=nullptr;std::string key_;struct Axis{DWORD offset;long low,high;std::string name;};std::vector<Axis> axes_;
++ static BOOL CALLBACK collect(const DIDEVICEINSTANCEW* d,void* p){auto& out=*static_cast<std::vector<DeviceInfo>*>(p);out.push_back({di_key(d->guidInstance),utf8(d->tszInstanceName),"DIRECTINPUT",0,d->guidInstance,LOWORD(d->guidProduct.Data1),HIWORD(d->guidProduct.Data1)});return DIENUM_CONTINUE;}
++ static BOOL CALLBACK axis(const DIDEVICEOBJECTINSTANCEW* d,void* p){auto& self=*static_cast<DirectDevice*>(p);if(d->dwOfs>=offsetof(DIJOYSTATE2,rgdwPOV))return DIENUM_CONTINUE;DIPROPRANGE range{};range.diph.dwSize=sizeof range;range.diph.dwHeaderSize=sizeof range.diph;range.diph.dwHow=DIPH_BYOFFSET;range.diph.dwObj=d->dwOfs;if(SUCCEEDED(self.device_->GetProperty(DIPROP_RANGE,&range.diph))&&range.lMin<range.lMax)self.axes_.push_back({d->dwOfs,range.lMin,range.lMax,utf8(d->tszName)});return DIENUM_CONTINUE;}
++public:
++ std::string status="NOT SCANNED";std::vector<std::string> labels;
++ ~DirectDevice(){close();if(input_)input_->Release();}
++ void close(){if(device_){device_->Unacquire();device_->Release();device_=nullptr;}axes_.clear();labels.clear();}
++ bool scan(std::vector<DeviceInfo>& out){
++  // A fresh interface sees devices exposed by a driver install/reconnect after game startup.
++  IDirectInput8W* discovery=nullptr;HRESULT h=DirectInput8Create(GetModuleHandleW(nullptr),DIRECTINPUT_VERSION,IID_IDirectInput8W,reinterpret_cast<void**>(&discovery),nullptr);
++  if(FAILED(h)){status="CREATE FAILED "+std::to_string(unsigned(h));return false;}
++  h=discovery->EnumDevices(DI8DEVCLASS_GAMECTRL,collect,&out,DIEDFL_ATTACHEDONLY);discovery->Release();
++  status=SUCCEEDED(h)?"SCAN OK":"ENUM FAILED "+std::to_string(unsigned(h));return SUCCEEDED(h);
++ }
++ bool open(const DeviceInfo& info,HWND window){close();if(!input_){HRESULT create=DirectInput8Create(GetModuleHandleW(nullptr),DIRECTINPUT_VERSION,IID_IDirectInput8W,reinterpret_cast<void**>(&input_),nullptr);if(FAILED(create)){status="CREATE FAILED "+std::to_string(unsigned(create));return false;}}if(!window){status="GAME WINDOW / INPUT INTERFACE UNAVAILABLE";return false;}HRESULT h=input_->CreateDevice(info.guid,&device_,nullptr);if(SUCCEEDED(h))h=device_->SetDataFormat(&c_dfDIJoystick2);if(SUCCEEDED(h))h=device_->SetCooperativeLevel(window,DISCL_BACKGROUND|DISCL_NONEXCLUSIVE);if(SUCCEEDED(h))h=device_->EnumObjects(axis,this,DIDFT_ABSAXIS);if(FAILED(h)||axes_.empty()){status="OPEN/AXIS ERROR "+std::to_string(unsigned(h));close();return false;}std::sort(axes_.begin(),axes_.end(),[](const auto& a,const auto& b){return a.offset<b.offset;});for(auto& a:axes_)labels.push_back(a.name);key_=info.key;h=device_->Acquire();status=SUCCEEDED(h)?"CONNECTED / NONEXCLUSIVE / NO FFB":"ACQUIRE WAIT "+std::to_string(unsigned(h));return true;}
++ void read_into(double now,std::uint64_t sequence,std::vector<bool>& buttons,unsigned& hat,Snapshot& s){s.device=key_;s.sampled_at=now;s.sequence=sequence;s.connected=false;s.axes.clear();buttons.clear();hat=0;if(!device_)return;device_->Poll();DIJOYSTATE2 state{};HRESULT h=device_->GetDeviceState(sizeof state,&state);if(h==DIERR_INPUTLOST||h==DIERR_NOTACQUIRED){device_->Acquire();device_->Poll();h=device_->GetDeviceState(sizeof state,&state);}if(FAILED(h)){status="POLL ERROR "+std::to_string(unsigned(h));return;}s.connected=true;s.axes.reserve(axes_.size());for(const auto& a:axes_){long value;std::memcpy(&value,reinterpret_cast<const unsigned char*>(&state)+a.offset,sizeof value);s.axes.push_back(range_axis(value,a.low,a.high));}for(unsigned char b:state.rgbButtons)buttons.push_back((b&0x80)!=0);hat=pov_hat(state.rgdwPOV[0]);status="CONNECTED / NO FFB";}
++ Snapshot read(double now,std::uint64_t sequence,std::vector<bool>& buttons,unsigned& hat){Snapshot s;read_into(now,sequence,buttons,hat,s);return s;}
++
++};
++}
+diff --git a/src/b3replay/physical_wheel/g920_policy.h b/src/b3replay/physical_wheel/g920_policy.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/g920_policy.h
+@@ -0,0 +1,57 @@
++// SPDX-License-Identifier: MIT
++// CPU-only G920-oriented integration policy. No device enumeration, polling or motor APIs.
++#pragma once
++#include "profile.h"
++#include <array>
++#include <cmath>
++namespace burnout::physical {
++inline bool g920_driving_profile(const Profile&p){
++    return p.valid()&&p.config.throttle.axis>=0&&p.config.brake.axis>=0;
++}
++struct Drive {double steering=0,throttle=0,brake=0;bool virtual_grip=false;};
++inline bool valid_drive(const Drive&d){return axis_value(d.steering)&&std::isfinite(d.throttle)&&d.throttle>=0&&d.throttle<=1&&std::isfinite(d.brake)&&d.brake>=0&&d.brake<=1;}
++struct HandoffSettings {
++    double native_claim=.15,native_release=.08,wheel_reclaim=.02,slew_per_second=6;
++    bool valid()const{return std::isfinite(native_claim)&&std::isfinite(native_release)&&std::isfinite(wheel_reclaim)&&std::isfinite(slew_per_second)&&native_release>=0&&native_claim>native_release&&native_claim<=1&&wheel_reclaim>0&&wheel_reclaim<=.25&&slew_per_second>=1&&slew_per_second<=20;}
++};
++struct DriveResult {Drive value;bool physical_steering=false,physical_pedals=false;};
++class G920Handoff {
++    HandoffSettings settings_;bool configured_=false,seen_=false,native_owned_=false,need_motion_=false;
++    double last_time_=0,last_output_=0,release_angle_=0;
++public:
++    bool configure(HandoffSettings s={}){*this={};settings_=s;return configured_=s.valid();}
++    void reset(){seen_=false;native_owned_=false;need_motion_=true;}
++    void hold(double now){if(seen_&&std::isfinite(now)&&now>=last_time_)last_time_=now;}
++    DriveResult step(const Drive&native,const Intent&wheel,double now,bool gameplay){
++        DriveResult out{native,false,false};
++        if(!configured_||!valid_drive(native)||!std::isfinite(now)||!gameplay||!wheel.active||!axis_value(wheel.steering)||!std::isfinite(wheel.throttle)||wheel.throttle<0||wheel.throttle>1||!std::isfinite(wheel.brake)||wheel.brake<0||wheel.brake>1){reset();return out;}
++        if(seen_&&(now<last_time_||now-last_time_>.1)){reset();return out;}
++        const double dt=seen_?now-last_time_:0;
++        if(!seen_){last_output_=native.steering;release_angle_=wheel.steering;}
++        seen_=true;last_time_=now;
++        const bool claim=native.virtual_grip||std::abs(native.steering)>settings_.native_claim;
++        if(claim){native_owned_=true;need_motion_=true;release_angle_=wheel.steering;last_output_=native.steering;}
++        else if(native_owned_&&std::abs(native.steering)<=settings_.native_release){native_owned_=false;release_angle_=wheel.steering;}
++        else if(!native_owned_&&need_motion_&&std::abs(wheel.steering-release_angle_)>=settings_.wheel_reclaim)need_motion_=false;
++        if(!native_owned_&&!need_motion_){
++            const auto max_step=settings_.slew_per_second*dt;
++            last_output_+=std::clamp(wheel.steering-last_output_,-max_step,max_step);
++            out.value.steering=last_output_;out.physical_steering=true;
++        }else last_output_=native.steering;
++        // Independent pedals preserve simultaneous accelerator+brake used by the game's driving mechanics.
++        out.value.throttle=std::max(native.throttle,wheel.throttle);out.value.brake=std::max(native.brake,wheel.brake);
++        out.physical_pedals=true;return out;
++    }
++};
++enum class WheelAction:unsigned {Boost,Crashbreaker,Impact,Confirm,Back,Pause,Count};
++struct WheelButtons {
++    std::array<int,unsigned(WheelAction::Count)> index{-1,-1,-1,-1,-1,-1};
++    bool valid()const{for(auto n:index)if(n< -1||n>=128)return false;return true;}
++    unsigned held(const std::vector<bool>&buttons,bool enabled)const{
++        if(!enabled||!valid()||buttons.size()>128)return 0;
++        unsigned out=0;for(unsigned i=0;i<index.size();++i)if(index[i]>=0&&unsigned(index[i])<buttons.size()&&buttons[unsigned(index[i])])out|=1u<<i;return out;
++    }
++};
++// The existing Controller provides explicit arming/freshness/device checks before this policy.
++// Wheel/pedals are required; no shifter or force feedback is needed or activated.
++}
+diff --git a/src/b3replay/physical_wheel/pnp_diagnostics.h b/src/b3replay/physical_wheel/pnp_diagnostics.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/pnp_diagnostics.h
+@@ -0,0 +1,23 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++// Read-only Windows device-node diagnostics, invoked only by the in-game scan.
++#include <setupapi.h>
++#include <cfgmgr32.h>
++namespace burnout::physical {
++inline std::vector<std::string> g920_windows_nodes(){
++ std::vector<std::string> rows;
++ HDEVINFO list=SetupDiGetClassDevsW(nullptr,nullptr,nullptr,DIGCF_PRESENT|DIGCF_ALLCLASSES);
++ if(list==INVALID_HANDLE_VALUE)return {"WINDOWS DEVICE LIST ERROR "+std::to_string(GetLastError())};
++ for(DWORD i=0;i<4096;++i){SP_DEVINFO_DATA d{};d.cbSize=sizeof d;if(!SetupDiEnumDeviceInfo(list,i,&d))break;
++  wchar_t ids[4096]{};DWORD type=0;
++  if(!SetupDiGetDeviceRegistryPropertyW(list,&d,SPDRP_HARDWAREID,&type,reinterpret_cast<BYTE*>(ids),sizeof ids,nullptr))continue;
++  bool match=false,startup=false;std::size_t pos=0;
++  while(pos<4096&&ids[pos]){auto end=std::find(ids+pos,ids+4096,L'\0');if(end==ids+4096)break;auto entry=std::wstring(ids+pos,end);auto text=utf8(entry.c_str());for(char& c:text)c=char(std::toupper(static_cast<unsigned char>(c)));if(text.find("USB\\VID_046D&PID_C261")!=std::string::npos||text.find("USB\\VID_046D&PID_C262")!=std::string::npos){match=true;startup=text.find("PID_C261")!=std::string::npos;break;}pos=std::size_t(end-ids)+1;}
++  if(!match)continue;
++  ULONG state=0,problem=0;auto result=CM_Get_DevNode_Status(&state,&problem,d.DevInst,0);
++  std::string mode=startup?"C261 STARTUP/XBOX":"C262 PC/HID";
++  rows.push_back("G920 USB "+mode+" / "+(result==CR_SUCCESS?"PROBLEM "+std::to_string(problem):"STATUS ERROR "+std::to_string(result)));
++ }
++ SetupDiDestroyDeviceInfoList(list);if(rows.empty())rows.push_back("WINDOWS: NO PRESENT G920 USB NODE");return rows;
++}
++}
+diff --git a/src/b3replay/physical_wheel/profile.h b/src/b3replay/physical_wheel/profile.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/profile.h
+@@ -0,0 +1,40 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "calibration.h"
++#include <array>
++#include <iomanip>
++#include <limits>
++#include <locale>
++#include <sstream>
++#include <stdexcept>
++namespace burnout::physical {
++struct Profile { unsigned version=1;Config config;bool valid()const{return version==1&&config.valid()&&axis_value(config.throttle.rest)&&axis_value(config.throttle.pressed)&&axis_value(config.brake.rest)&&axis_value(config.brake.pressed);} };
++inline std::string encode(const Profile& profile) {
++    if(!profile.valid())throw std::invalid_argument("Invalid wheel profile");
++    const auto& c=profile.config;
++    std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(std::numeric_limits<double>::max_digits10);
++    out<<"B3WHEEL 1\ndevice "<<std::quoted(c.device)<<"\nsteering "<<c.steering.axis<<' '<<c.steering.centre<<' '<<c.steering.left<<' '<<c.steering.right<<' '<<c.steering.deadzone<<' '<<c.steering.gain<<' '<<c.steering.response;
++    out<<"\nthrottle "<<c.throttle.axis<<' '<<c.throttle.rest<<' '<<c.throttle.pressed<<"\nbrake "<<c.brake.axis<<' '<<c.brake.rest<<' '<<c.brake.pressed<<'\n';return out.str();
++}
++inline bool decode(const std::string& text,Profile& profile,std::string& error){
++    if(text.size()>16384){error="Profile exceeds size limit";return false;}
++    std::istringstream in(text);in.imbue(std::locale::classic());std::string line;
++    if(!std::getline(in,line)){error="Missing profile header";return false;}
++    std::istringstream head(line);head.imbue(std::locale::classic());std::string magic;unsigned version=0;
++    if(!(head>>magic>>version)||magic!="B3WHEEL"||version!=1||!(head>>std::ws).eof()){error="Unsupported profile version or header";return false;}
++    Profile candidate;std::array<bool,4> seen{};
++    while(std::getline(in,line)){
++        if(line.size()>1024){error="Profile line exceeds size limit";return false;}
++        std::istringstream row(line);row.imbue(std::locale::classic());std::string key;if(!(row>>key))continue;
++        int field=key=="device"?0:key=="steering"?1:key=="throttle"?2:key=="brake"?3:-1;
++        if(field<0||seen[std::size_t(field)]){error="Unknown or duplicate profile field";return false;}
++        auto& c=candidate.config;bool ok=false;
++        if(field==0)ok=bool(row>>std::quoted(c.device));
++        else if(field==1)ok=bool(row>>c.steering.axis>>c.steering.centre>>c.steering.left>>c.steering.right>>c.steering.deadzone>>c.steering.gain>>c.steering.response);
++        else {auto& pedal=field==2?c.throttle:c.brake;ok=bool(row>>pedal.axis>>pedal.rest>>pedal.pressed);}
++        if(!ok||!(row>>std::ws).eof()){error="Malformed profile field";return false;}seen[std::size_t(field)]=true;
++    }
++    if(!std::all_of(seen.begin(),seen.end(),[](bool value){return value;})||!candidate.valid()){error="Incomplete or invalid wheel calibration";return false;}
++    profile=std::move(candidate);error.clear();return true;
++}
++} // namespace burnout::physical
+diff --git a/src/b3replay/physical_wheel/profile_store.h b/src/b3replay/physical_wheel/profile_store.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/profile_store.h
+@@ -0,0 +1,72 @@
++// SPDX-License-Identifier: MIT
++// Windows/exFAT-compatible portable profile storage. Existing unknown files are preserved.
++#pragma once
++#include "profile.h"
++#include <atomic>
++#include <chrono>
++#include <filesystem>
++#include <fstream>
++#include <optional>
++#ifdef _WIN32
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#endif
++namespace burnout::physical {
++class ProfileStore {
++public:
++    static bool valid_root(const std::filesystem::path& root){return root.is_absolute()&&root.has_root_name()&&root.has_relative_path();}
++    explicit ProfileStore(std::filesystem::path root):root_(std::move(root)){}
++    bool load(const std::string& name,Profile& profile,std::string& bytes,std::string& error)const{
++        try{auto path=location(name);auto text=read(path);Profile next;if(!decode(text,next,error))return false;profile=next;bytes=text;error.clear();return true;}
++        catch(const std::exception&){error="Cannot read wheel profile; existing file preserved";return false;}
++    }
++    bool save(const std::string& name,const Profile& profile,const std::optional<std::string>& expected,std::string& error)const{
++        try{
++            auto path=location(name);const auto content=encode(profile);std::filesystem::create_directories(root_);
++#ifdef _WIN32
++            struct Lock {HANDLE handle;~Lock(){if(handle!=INVALID_HANDLE_VALUE)CloseHandle(handle);}} lock{CreateFileW((root_/".write.lock").c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr)};
++            if(lock.handle==INVALID_HANDLE_VALUE){error="Another profile save is in progress";return false;}
++#else
++            error="This storage adapter requires Windows";return false;
++#endif
++            const bool existed=std::filesystem::exists(path);std::string previous;
++            if(existed){previous=read(path);Profile existing;if(!decode(previous,existing,error)){error="Existing unknown or invalid profile preserved";return false;}}
++            if(existed!=expected.has_value()||(existed&&previous!=*expected)){error="Profile changed; reload before saving";return false;}
++            const auto stamp=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+"-"+std::to_string(counter_.fetch_add(1));
++            auto pending=path;pending+=".pending-"+stamp;write_new(pending,content);if(read(pending)!=content)throw std::runtime_error("Pending verification failed");
++            if(existed){auto backup=path;backup+=".backup-"+stamp;std::filesystem::copy_file(path,backup);if(read(backup)!=previous)throw std::runtime_error("Backup identity failed");}
++            // Cooperating writers hold .write.lock. Refuse external edits detected before replacement.
++            if(std::filesystem::exists(path)!=existed||(existed&&read(path)!=previous)){error="Profile changed during save; pending and backup retained";return false;}
++#ifdef _WIN32
++            if(!MoveFileExW(pending.c_str(),path.c_str(),(existed?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH)){error="Profile replacement failed; pending and backup retained";return false;}
++#endif
++            if(read(path)!=content)throw std::runtime_error("Saved identity failed");
++            error.clear();return true;
++        }catch(const std::exception&){error="Profile save failed; existing files and any pending/backup retained";return false;}
++    }
++private:
++    std::filesystem::path root_;
++    inline static std::atomic<unsigned> counter_{0};
++    std::filesystem::path location(const std::string& name)const{
++        if(!valid_root(root_)||!valid_root(std::filesystem::weakly_canonical(root_)))throw std::invalid_argument("Absolute profile folder required");
++        if(name.empty()||name.size()>48)throw std::invalid_argument("Invalid profile name");
++        for(unsigned char c:name)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'))throw std::invalid_argument("Invalid profile name");
++        std::string upper=name;for(char& c:upper)if(c>='a'&&c<='z')c=char(c-'a'+'A');
++        if(upper=="CON"||upper=="PRN"||upper=="AUX"||upper=="NUL"||
++           (upper.size()==4&&(upper.substr(0,3)=="COM"||upper.substr(0,3)=="LPT")&&upper[3]>='1'&&upper[3]<='9'))throw std::invalid_argument("Reserved profile name");
++        auto path=root_/(name+".wheel");if(std::filesystem::is_symlink(path))throw std::invalid_argument("Linked profile preserved");return path;
++    }
++    static std::string read(const std::filesystem::path& path){
++        if(!std::filesystem::is_regular_file(path)||std::filesystem::file_size(path)>16384)throw std::runtime_error("Profile unavailable or too large");
++        std::ifstream in(path,std::ios::binary);if(!in)throw std::runtime_error("Profile unreadable");std::string text(16385,'\0');in.read(text.data(),std::streamsize(text.size()));const auto count=in.gcount();
++        if(in.bad()||count>16384)throw std::runtime_error("Profile read failed or grew beyond limit");
++        text.resize(std::size_t(count));return text;
++    }
++    static void write_new(const std::filesystem::path& path,const std::string& text){
++        if(std::filesystem::exists(path))throw std::runtime_error("Pending already exists");
++        std::ofstream out(path,std::ios::binary);out.write(text.data(),std::streamsize(text.size()));out.close();if(!out)throw std::runtime_error("Pending write failed");
++    }
++};
++} // namespace burnout::physical
+diff --git a/src/b3replay/physical_wheel/report.h b/src/b3replay/physical_wheel/report.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/report.h
+@@ -0,0 +1,22 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "g920_policy.h"
++#include "../xr_steering_curve.h"
++#include "../xr_input.h"
++namespace burnout::physical {
++inline double normalize_axis(int raw){return std::clamp(raw<0?raw/32768.0:raw/32767.0,-1.,1.);}
++inline int identify_axis(const std::vector<double>& rest,const std::vector<double>& pressed,const std::vector<int>& excluded={}){
++ if(rest.size()!=pressed.size()||rest.empty()||rest.size()>64)return -1;int best=-1;double first=0,second=0;
++ for(std::size_t i=0;i<rest.size();++i){if(!axis_value(rest[i])||!axis_value(pressed[i]))return -1;if(std::find(excluded.begin(),excluded.end(),int(i))!=excluded.end())continue;double d=std::abs(pressed[i]-rest[i]);if(d>first){second=first;first=d;best=int(i);}else second=std::max(second,d);}
++ return first>=.1&&second<std::max(.05,first*.35)?best:-1;
++}
++inline double report_steering(const std::array<std::uint8_t,32>& r){double x=b3replay::xrinput::native_steering_byte(r[4]);if(std::abs(x)>.05)return x;const bool right=!(r[0]&(1u<<5))||r[6],left=!(r[0]&(1u<<7))||r[7];return right==left?x:right?1.:-1.;}
++inline double report_aftertouch_x(const std::array<std::uint8_t,32>& r){double x=(int(r[4])-128)/(r[4]>=128?127.:128.);if(std::abs(x)>.05)return x;const bool right=!(r[0]&(1u<<5)),left=!(r[0]&(1u<<7));return right==left?x:right?1.:-1.;}
++inline double report_pedal(const std::array<std::uint8_t,32>& r,unsigned bit,unsigned pressure){return r[pressure]?r[pressure]/255.:!(r[bit/8]&(1u<<(bit%8)))?1.:0.;}
++inline void merge_drive(std::array<std::uint8_t,32>& report,const DriveResult& result,bool allowed,bool crash,bool aftertouch=false){
++ if(!allowed||!valid_drive(result.value))return;
++ if(result.physical_steering&&!crash)b3replay::xrinput::apply_steering_command(report,float(result.value.steering),true);
++ if(result.physical_steering&&crash&&aftertouch)report[4]=b3native::input::stick_x_byte(float(result.value.steering));
++ if(result.physical_pedals){auto press=[&](unsigned bit,unsigned slot,double n){auto value=unsigned(std::lround(std::clamp(n,0.,1.)*255));if(value){report[bit/8]&=std::uint8_t(~(1u<<(bit%8)));report[slot]=std::max(report[slot],std::uint8_t(value));}};press(14,12,result.value.throttle);press(15,13,result.value.brake);}
++}
++}
+diff --git a/src/b3replay/physical_wheel/runtime.h b/src/b3replay/physical_wheel/runtime.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/runtime.h
+@@ -0,0 +1,139 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "sdl_device.h"
++#include "dinput_device.h"
++#include "pnp_diagnostics.h"
++#include "profile_store.h"
++#include "continuity.h"
++#include <cstdio>
++namespace burnout::physical {
++class Runtime {
++ PollSchedule poll_schedule_;double slow_poll_log_=-10;
++ Continuity continuity_;Decision decision_;bool suspended_=false,response_valid_=false;int policy_log_=-1;
++ Profile profile_;bool valid_=false,pending_=false,previous_active_=false,configured_=false,discovery_=false,paused_=false,scan_page_=false;Options options_,edit_options_;std::optional<Profile> edit_profile_;Captures captures_;Controller controller_;G920Handoff handoff_;ButtonGate button_gate_;
++ std::filesystem::path root_;std::optional<std::string> profile_bytes_,option_bytes_;std::vector<DeviceInfo> devices_;std::vector<std::string> windows_nodes_;std::string last_discovery_log_;int selected_=-1;DeviceInfo opened_;SDL_Joystick* joystick_=nullptr;DirectDevice direct_;HWND window_=nullptr;Snapshot snapshot_,response_;std::vector<bool> buttons_,bind_previous_;unsigned hat_=0;std::uint64_t sequence_=0;double scan_time_=-10,filter_stamp_=0,filter_value_=0,response_log_time_=-10;int last_state_=-1,binding_=-1;std::string preset_name_="SAVED / CUSTOM";int preset_choice_=-1;std::string status_="PAUSE > PHYSICAL WHEEL > SCAN DEVICES",scan_status_="NOT SCANNED";
++ static std::string text_file(const std::filesystem::path& p){if(std::filesystem::file_size(p)>16384)throw std::runtime_error("Wheel file exceeds limit");std::ifstream in(p,std::ios::binary);if(!in)throw std::runtime_error("Wheel file unreadable");return std::string(std::istreambuf_iterator<char>(in),{});}
++ static std::string number(double n){std::ostringstream s;s.imbue(std::locale::classic());s<<std::fixed<<std::setprecision(2)<<n;return s.str();}
++ bool save_options(const Options& next){try{if(!configured_||!next.valid())throw std::runtime_error("Invalid wheel settings");auto path=root_/"g920-control.txt";std::filesystem::create_directories(root_);struct Lock{HANDLE h;~Lock(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}} lock{CreateFileW((root_/L".control.lock").c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr)};if(lock.h==INVALID_HANDLE_VALUE)throw std::runtime_error("Settings are busy");const bool exists=std::filesystem::exists(path);if(exists!=option_bytes_.has_value()||(exists&&text_file(path)!=*option_bytes_))throw std::runtime_error("Settings changed externally - reload first");Options old;if(exists&&!decode_options(*option_bytes_,old))throw std::runtime_error("Unsupported existing settings preserved");auto content=encode_options(next),stamp=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());auto pending=path;pending+=".pending-"+stamp;{std::ofstream out(pending,std::ios::binary);out<<content;out.close();if(!out||text_file(pending)!=content)throw std::runtime_error("Pending verification failed");}if(exists){auto backup=path;backup+=".backup-"+stamp;std::filesystem::copy_file(path,backup);if(text_file(backup)!=*option_bytes_)throw std::runtime_error("Backup verification failed");}if(std::filesystem::exists(path)!=exists||(exists&&text_file(path)!=*option_bytes_))throw std::runtime_error("Settings changed during save");if(!MoveFileExW(pending.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)||text_file(path)!=content)throw std::runtime_error("Settings replacement failed");option_bytes_=content;options_=next;button_gate_.reset();suspend();return true;}catch(const std::exception& e){status_=std::string("SAVE FAILED / FILES PRESERVED: ")+e.what();return false;}}
++ void reset_drive(){if(valid_)controller_.enable(true);pending_=previous_active_=false;handoff_.reset();filter_stamp_=0;response_valid_=false;button_gate_.reset();}
++ void prepare_response(){if(!response_valid_||response_.sequence!=snapshot_.sequence||response_.sampled_at!=snapshot_.sampled_at||response_.device!=snapshot_.device){response_snapshot_into(snapshot_,profile_,options_,response_);response_valid_=true;}}
++ bool sample_source(double now,bool game_thread){
++  if(opened_.key.empty()||(game_thread&&opened_.backend!="SDL")||!poll_schedule_.due(now))return false;
++  const auto started=SDL_GetTicksNS();
++  if(opened_.backend=="SDL"){
++   struct JoystickLock{JoystickLock(){SDL_LockJoysticks();}~JoystickLock(){SDL_UnlockJoysticks();}} lock;
++   SDL_UpdateJoysticks();SDL_ClearError();read_snapshot_into(joystick_,opened_.key,++sequence_,now,snapshot_);buttons_.clear();hat_=0;
++   if(snapshot_.connected){for(int i=0;i<SDL_GetNumJoystickButtons(joystick_)&&i<128;i++)buttons_.push_back(SDL_GetJoystickButton(joystick_,i));auto hat=SDL_GetNumJoystickHats(joystick_)>0?SDL_GetJoystickHat(joystick_,0):0;hat_=(hat&SDL_HAT_UP?1u:0u)|(hat&SDL_HAT_DOWN?2u:0u)|(hat&SDL_HAT_LEFT?4u:0u)|(hat&SDL_HAT_RIGHT?8u:0u);if(*SDL_GetError())snapshot_.connected=false;}
++  }else direct_.read_into(now,++sequence_,buttons_,hat_,snapshot_);
++  // Timestamp completed acquisition, rather than time spent waiting for the backend.
++  snapshot_.sampled_at=double(SDL_GetTicks())/1000.;poll_schedule_.completed(snapshot_.sampled_at);response_valid_=false;
++  if(!snapshot_.connected){button_gate_.reset();suspend();return true;}
++  if(valid_&&options_.enabled){prepare_response();if(!controller_.observe(response_,snapshot_.sampled_at)){std::fprintf(stderr,"[b3wheel-source] sample chain interrupted; reacquire current fresh input; backend=%s\n",opened_.backend.c_str());suspend();}}
++  const double cost=double(SDL_GetTicksNS()-started)*1e-6;if(options_.diagnostics&&cost>=10&&snapshot_.sampled_at-slow_poll_log_>=1){slow_poll_log_=snapshot_.sampled_at;std::fprintf(stderr,"[b3wheel-poll] path=%s backend=%s acquisition_ms=%.3f; CPU wall time\n",game_thread?"game":"window",opened_.backend.c_str(),cost);}
++  return true;
++ }
++ void close_input(){poll_schedule_.reset();if(joystick_){SDL_CloseJoystick(joystick_);joystick_=nullptr;}direct_.close();snapshot_={};buttons_.clear();hat_=0;opened_={};suspend();}
++ void scan(bool details=true){
++  const std::string previous=selected_>=0&&selected_<int(devices_.size())?devices_[selected_].key:opened_.key;
++  const auto previous_devices=devices_;devices_.clear();bool initialized=bool(SDL_WasInit(SDL_INIT_JOYSTICK)&SDL_INIT_JOYSTICK);
++  if(!initialized)initialized=SDL_InitSubSystem(SDL_INIT_JOYSTICK);SDL_UpdateJoysticks();
++  int count=0;auto* ids=SDL_GetJoysticks(&count);const std::string sdl_error=ids?"":SDL_GetError();
++  for(int i=0;ids&&i<count;i++)devices_.push_back({device_key(ids[i]),SDL_GetJoystickNameForID(ids[i])?SDL_GetJoystickNameForID(ids[i]):"UNKNOWN SDL DEVICE","SDL",ids[i],{},SDL_GetJoystickVendorForID(ids[i]),SDL_GetJoystickProductForID(ids[i])});SDL_free(ids);
++  const auto before=devices_.size();direct_.scan(devices_);selected_=-1;unsigned known=0;
++  for(int i=0;i<int(devices_.size());++i){if(devices_[i].key==previous)selected_=i;if(devices_[i].g920())++known;}
++  scan_status_="SDL="+std::to_string(before)+" DI="+std::to_string(devices_.size()-before)+" G920="+std::to_string(known)+" / "+direct_.status;
++  if(!initialized||!sdl_error.empty())scan_status_+=" / SDL ERROR "+sdl_error;
++  stabilize_devices(devices_,previous_devices);if(details||windows_nodes_.empty())windows_nodes_=g920_windows_nodes();
++  if(details||scan_status_!=last_discovery_log_){last_discovery_log_=scan_status_;std::fprintf(stderr,"[b3wheel-discovery] %s\n",scan_status_.c_str());for(const auto& d:devices_)if(d.present)std::fprintf(stderr,"[b3wheel-device] %s | %s | VID=%04x PID=%04x | %s\n",d.backend.c_str(),d.name.c_str(),d.vendor,d.product,d.key.c_str());for(const auto& line:windows_nodes_)std::fprintf(stderr,"[b3wheel-windows] %s\n",line.c_str());}
++  if(!known)status_="G920 NOT EXPOSED AS INPUT / SEE USB DRIVER STATUS BELOW";
++ }
++ bool open(int index){if(index<0||index>=int(devices_.size()))return false;if(!devices_[index].present){status_="DEVICE DISCONNECTED - WAIT FOR DRIVER / RECONNECT";return false;}close_input();captures_.axes={-1,-1,-1};selected_=index;opened_=devices_[index];if(opened_.backend=="SDL")joystick_=SDL_OpenJoystick(opened_.sdl);else if(!direct_.open(opened_,window_)){status_=direct_.status;opened_={};return false;}if(opened_.backend=="SDL"&&!joystick_){status_=std::string("SDL OPEN FAILED: ")+SDL_GetError();opened_={};return false;}if(opened_.g920()&&!valid_&&std::all_of(options_.buttons.begin(),options_.buttons.end(),[](int n){return n<0;})&&std::all_of(options_.extras.begin(),options_.extras.end(),[](int n){return n<0;})){if(!save_options(g920_xbox_preset(options_)))return false;}status_="SELECTED "+opened_.name+" ["+opened_.backend+"] / NO FFB";std::fprintf(stderr,"[b3wheel] %s\n",status_.c_str());return true;}
++ void configure_profile(){if(!valid_)return;suspended_=false;response_valid_=false;continuity_.reset();decision_={};controller_.configure(profile_.config);controller_.enable(true);HandoffSettings h;h.slew_per_second=options_.slew;handoff_.configure(h);pending_=previous_active_=false;filter_stamp_=0;button_gate_.reset();}
++ bool save_profile(const Profile& next){std::string error;ProfileStore store(root_);if(!store.save("g920",next,profile_bytes_,error)){status_="CALIBRATION SAVE FAILED: "+error;return false;}profile_=next;valid_=true;profile_bytes_=encode(next);configure_profile();return true;}
++ void reload(){captures_.cancel();edit_profile_.reset();binding_=-1;Options next;auto path=root_/"g920-control.txt";try{option_bytes_.reset();if(std::filesystem::exists(path)){auto bytes=text_file(path);option_bytes_=bytes;if(!decode_options(bytes,next))throw std::runtime_error("Unsupported control settings preserved");}options_=next;ProfileStore store(root_);std::string bytes,error;profile_bytes_.reset();valid_=false;if(std::filesystem::exists(root_/"g920.wheel")){if(!store.load("g920",profile_,bytes,error))throw std::runtime_error(error);profile_bytes_=bytes;valid_=g920_driving_profile(profile_);}if(!valid_)options_.enabled=false;configure_profile();status_=valid_?"SAVED CALIBRATION LOADED":"NO CALIBRATION - SCAN / SELECT / CALIBRATE IN VR";}catch(const std::exception& e){valid_=false;options_.enabled=false;status_=std::string("FILES PRESERVED: ")+e.what();}}
++ std::string preview()const{if(!snapshot_.connected)return "NO LIVE DEVICE SAMPLE";const Profile* p=captures_.result?&*captures_.result:valid_?&profile_:nullptr;if(!p||p->config.device!=snapshot_.device)return "LIVE AXES AVAILABLE / CALIBRATE THIS DEVICE";const auto& c=edit_profile_?edit_profile_->config:p->config;const auto& o=edit_profile_?edit_options_:options_;for(int axis:{c.steering.axis,c.throttle.axis,c.brake.axis})if(axis<0||std::size_t(axis)>=snapshot_.axes.size())return "AXIS COUNT CHANGED - RECALIBRATE";return "STEER "+number(steering_preview(snapshot_.axes[c.steering.axis],c.steering,edit_profile_?edit_options_:options_))+" GAS "+number(Options::pedal(c.throttle.value(snapshot_.axes[c.throttle.axis]),o.gas_deadzone,o.gas_gain,o.gas_curve))+" BRAKE "+number(Options::pedal(c.brake.value(snapshot_.axes[c.brake.axis]),o.brake_deadzone,o.brake_gain,o.brake_curve));}
++public:
++ const std::string& status()const{return status_;}
++ void window(SDL_Window* w){window_=w?static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(w),SDL_PROP_WINDOW_WIN32_HWND_POINTER,nullptr)):nullptr;}
++ void configure_environment(){const auto* value=_wgetenv(L"B3_WHEEL_PROFILE");if(!value||!*value)return;try{std::filesystem::path p(value);root_=p.parent_path();if(!ProfileStore::valid_root(root_)||p.filename()!=L"g920.wheel")throw std::runtime_error("Absolute wheel profile folder and g920.wheel filename required");root_=std::filesystem::weakly_canonical(root_);configured_=true;SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_DIRECTINPUT,"1",SDL_HINT_OVERRIDE);SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");reload();}catch(const std::exception& e){status_=e.what();}}
++ bool selected_device(SDL_JoystickID id)const{return valid_&&device_key(id)==profile_.config.device;}
++ void suspend(){response_valid_=false;if(!suspended_)reset_drive();suspended_=true;continuity_.reset();decision_={};}
++ void page_transition(int before,int after){if(before==after)return;scan_page_=after==1;if(scan_page_){discovery_=true;scan_time_=-10;}if(before==4&&binding_>=0){binding_=-1;status_="BUTTON CAPTURE CANCELLED / SAVED BINDINGS KEPT";}if(before==3&&edit_profile_){edit_profile_.reset();status_="RESPONSE DRAFT CANCELLED / SAVED RESPONSE KEPT";}if(before==2&&captures_.active){captures_.cancel();status_="CALIBRATION DRAFT CANCELLED / SAVED PROFILE KEPT";}}
++ void leave(){captures_.cancel();edit_profile_.reset();binding_=-1;discovery_=false;scan_page_=false;button_gate_.reset();if(!options_.enabled)close_input();}
++ void update(double now,bool context,bool paused){paused_=paused;if(!context)suspend();if(!paused&&(captures_.active||binding_>=0)){captures_.cancel();binding_=-1;status_="SETUP CANCELLED ON RESUME - SAVED PROFILE KEPT";}if(!configured_)return;
++  if(!discovery_&&!options_.enabled)return;
++  if(scan_page_&&paused&&now-scan_time_>=2){scan_time_=now;scan(false);}
++  if(opened_.key.empty()&&options_.enabled&&valid_&&now-scan_time_>=1){scan_time_=now;scan(false);int found=-1,count=0;for(int i=0;i<int(devices_.size());i++)if(devices_[i].present&&devices_[i].key==profile_.config.device){found=i;count++;}if(count==1)open(found);else status_=count?"AMBIGUOUS SAVED DEVICE - SELECT IN VR":"SAVED DEVICE NOT FOUND - SCAN IN VR";}
++  if(opened_.key.empty())return;
++  sample_source(now,false);
++  if(!snapshot_.connected){status_="DEVICE SAMPLE LOST / "+direct_.status;button_gate_.reset();if(options_.enabled&&!discovery_)close_input();return;}
++  if(binding_>=0&&paused){int pressed=-1,count=0;for(int i=0;i<int(buttons_.size());i++)if(buttons_[i]&&(i>=int(bind_previous_.size())||!bind_previous_[i])){pressed=i;count++;}bind_previous_=buttons_;if(count==1){auto next=options_;if(binding_<6)next.buttons[binding_]=pressed;else next.extras[binding_-6]=pressed;if(next.valid()&&save_options(next)){status_="BOUND BUTTON "+std::to_string(pressed);binding_=-1;}else if(!next.valid())status_="BUTTON CONFLICT - RELEASE AND TRY ANOTHER";}else if(count>1)status_="MULTIPLE BUTTONS - RELEASE / PRESS ONE";}
++ }
++ std::vector<std::string> rows(int page){std::vector<std::string> r;const auto device=opened_.key.empty()?"NONE SELECTED":opened_.name+" ["+opened_.backend+"]";if(page==0)return {std::string("PHYSICAL DRIVING: ")+(options_.enabled?"ON":"OFF"),"DEVICE: "+device,"SCAN / SELECT DEVICE","CALIBRATION / LIVE AXES","STEERING / PEDAL RESPONSE","BUTTON BINDINGS (SHIFTER OPTIONAL)","TURN RANGE TOTAL: "+number(options_.driving_degrees)+" DEG","STEERING GAIN: "+number(profile_.config.steering.gain),"CENTRE CURVE: "+number(profile_.config.steering.response)+" (1=LINEAR)","SAVE SETTINGS","RELOAD SAVED / CANCEL DRAFT",status_,"APPLY G920 XBOX BUTTON PRESET","FFB OUTPUT: OFF",std::string("GAME-LOOP SDL POLLING: ")+(options_.game_poll?"ON":"OFF / WINDOW ONLY"),"BACK"};
++  if(page==1){r.push_back("REFRESH SDL + DIRECTINPUT");for(const auto& d:devices_)r.push_back(d.name+" ["+d.backend+(d.present?"]":"] DISCONNECTED"));r.push_back(scan_status_);for(const auto& line:windows_nodes_)r.push_back(line);r.push_back("AUTO REFRESH WHILE THIS PAGE IS OPEN");r.push_back("DRIVER UPDATE: CLOSE / REOPEN GAME IF REQUIRED");r.push_back("BACK");return r;}
++  if(page==2){r={"DEVICE: "+device,"START / RESTART CALIBRATION",std::string("CAPTURE: ")+Captures::prompt(captures_.step()),"PREVIOUS STEP","CANCEL / KEEP SAVED","SAVE REVIEWED CALIBRATION"};for(int i=0;i<3;i++)r.push_back(std::string(i==0?"STEERING AXIS: ":i==1?"ACCELERATOR AXIS: ":"BRAKE AXIS: ")+(captures_.axes[i]<0?"AUTO":std::to_string(captures_.axes[i])));r.push_back(preview());r.push_back(status_);for(unsigned i=0;i<snapshot_.axes.size();i++)r.push_back("RAW "+std::to_string(i)+" "+(opened_.backend=="DIRECTINPUT"&&i<direct_.labels.size()?direct_.labels[i]:"AXIS")+": "+number(snapshot_.axes[i]));r.push_back("BACK");return r;}
++  if(page==3){const auto& p=edit_profile_?*edit_profile_:profile_;const auto& o=edit_profile_?edit_options_:options_;return {"PRESET: "+preset_name_+" (A TO CYCLE)","STEERING GAIN: "+number(p.config.steering.gain),"STEERING DEADZONE: "+number(p.config.steering.deadzone),"STEERING CURVE: "+number(p.config.steering.response),"SMOOTHING MS: "+number(o.smoothing_ms),"STEERING LIMIT: "+number(o.limit),"SLEW PER SECOND: "+number(o.slew),"GAS DEADZONE: "+number(o.gas_deadzone),"GAS GAIN: "+number(o.gas_gain),"GAS CURVE: "+number(o.gas_curve),"BRAKE DEADZONE: "+number(o.brake_deadzone),"BRAKE GAIN: "+number(o.brake_gain),"BRAKE CURVE: "+number(o.brake_curve),"APPLY + SAVE RESPONSE","RESET RESPONSE DEFAULTS",status_,"HARDWARE FULL ROTATION: "+number(o.hardware_degrees)+" DEG","DRIVING TURN RANGE TOTAL: "+number(o.driving_degrees)+" DEG",std::string("WHEEL SAMPLE LOGGING: ")+(o.diagnostics?"ON":"OFF"),preview(),"RANGE IS TOTAL LEFT + RIGHT / 270 = +/-135 DEG",std::string("GAME-LOOP SDL POLLING: ")+(o.game_poll?"ON":"OFF / WINDOW ONLY"),"BACK"};}
++  static const char* names[]={"BOOST / IMPACT","CRASHBREAKER","PAUSE / START","CAMERA / VR MENU","MENU CONFIRM","MENU BACK","LOOK BACK (X)","HORN (LSB)","MUSIC (VIEW)","MENU X / DEFAULT","MENU Y","LEFT PADDLE: BRAKE / DRIFT","RIGHT PADDLE: BOOST","MENU SELECT (VIEW)"};
++ r={"DEVICE: "+device};auto label=[&](int n){return n<0?std::string("UNASSIGNED"):std::to_string(n)+" / "+g920_button_name(n);};
++ for(int i=0;i<6;i++)r.push_back(std::string(names[i])+": "+label(options_.buttons[i]));
++ r.push_back("PRESET: G920 XBOX (MENU=6 / VIEW=7)");r.push_back("PRESET: G920 ALT (MENU=7 / VIEW=6)");
++ for(int i=0;i<8;i++)r.push_back(std::string(names[i+6])+": "+label(options_.extras[i]));
++ r.push_back("CLEAR ALL BINDINGS");r.push_back(std::string("CRASH AFTERTOUCH WHEEL X: ")+(options_.crash_aftertouch?"ON":"OFF"));
++ r.push_back(binding_>=0?"RELEASE TARGET THEN PRESS ONE WHEEL BUTTON":status_);r.push_back("DPAD / HAT: NAVIGATION + CRASH DIRECTION");r.push_back("BACK");return r;
++ }
++ void menu(int page,int row,unsigned event,bool paused,double now){if(!paused){status_="PAUSE THE GAME BEFORE WHEEL SETUP";return;}if(!configured_){status_="USE THE P32 LAUNCHER FOR THE SETTINGS PATH";return;}const bool confirm=event&16,reset=event&128;const int delta=event&4?-1:1;discovery_=true;
++  if(page==0){
++   if(row==0&&(confirm||event&12)){if(!valid_){status_="SELECT / CALIBRATE / SAVE FIRST";return;}if(!opened_.key.empty()&&opened_.key!=profile_.config.device){status_="CALIBRATE THE SELECTED DEVICE FIRST";return;}auto next=options_;next.enabled=!next.enabled;if(save_options(next))status_=next.enabled?"DRIVING ON - CURRENT FRESH PEDALS / STEERING ACCEPTED":"PHYSICAL DRIVING OFF";}
++   if(row>=6&&row<=8){if(!valid_){status_="SAVE A CALIBRATION FIRST";return;}if(row==6){auto next=options_;next.driving_degrees=reset?std::min(270.,next.hardware_degrees):std::clamp(next.driving_degrees+delta*15.,60.,next.hardware_degrees);if(save_options(next))status_="TURN RANGE SAVED / SMALLER = FASTER STEERING";}else{auto next=profile_;double& v=row==7?next.config.steering.gain:next.config.steering.response;v=reset?(row==7?1.5:1.):std::clamp(std::round((v+delta*.05)*100)/100,row==7?.25:.5,row==7?2.:3.);if(save_profile(next))status_=row==7?"GAIN SAVED / LARGER = STRONGER STEERING":"CURVE SAVED / 1 = LINEAR CENTRE RESPONSE";}return;}
++   if(row==14&&confirm){auto next=options_;next.game_poll=!next.game_poll;if(save_options(next))status_="INPUT POLLING MODE SAVED / A-B WITH SAME RACE";}
++   if(row==9&&confirm){if(save_options(options_))status_="WHEEL SETTINGS SAVED";}if(row==10&&confirm)reload();
++   if(row==12&&confirm){if(!opened_.g920()||buttons_.size()<11){status_="SELECT A G920 PC-MODE DEVICE FIRST";return;}if(save_options(g920_xbox_preset(options_)))status_="G920 BUTTON PRESET SAVED / LEFT DRIFT / RIGHT BOOST";}return;
++  }
++  if(page==1){if(!confirm)return;if(row==0){scan_time_=now;scan();if(std::any_of(devices_.begin(),devices_.end(),[](const auto& d){return d.g920();}))status_="G920 FOUND - SELECT SDL OR DIRECTINPUT ENTRY";}else if(row>0&&row<=int(devices_.size())){captures_.cancel();binding_=-1;auto next=options_;next.enabled=false;if(!save_options(next)){options_.enabled=false;return;}open(row-1);}return;}
++  if(page==2){if(row==1&&confirm){if(!snapshot_.connected){status_="SCAN / SELECT A LIVE DEVICE FIRST";return;}auto next=options_;next.enabled=false;if(!save_options(next)){options_.enabled=false;return;}captures_.begin(snapshot_.device);status_="CAPTURE FULL HARDWARE STOPS / TUNE DRIVING RANGE AFTER";}
++   if(row==2&&confirm){if(captures_.capture(snapshot_,now,valid_?std::optional<Profile>(profile_):std::nullopt))status_=captures_.result?"CAPTURE COMPLETE - CENTRE / RELEASE / SAVE":"CAPTURED / NEXT POSITION";else status_=captures_.error;}
++   if(row==3&&confirm){captures_.back();status_="PREVIOUS CAPTURE";}if(row==4&&confirm){captures_.cancel();status_="DRAFT CANCELLED / SAVED CALIBRATION KEPT";}
++   if(row==5&&confirm){if(!captures_.result){status_="COMPLETE THE CAPTURES FIRST";return;}if(!captures_.neutral_review(snapshot_)){status_="CENTRE / RELEASE PEDALS; IF REST CHANGED, RECAPTURE";return;}auto next=options_;next.enabled=false;if(!valid_||profile_.config.device!=captures_.result->config.device){next.buttons.fill(-1);next.extras.fill(-1);if(opened_.g920()&&buttons_.size()>=11)next=g920_xbox_preset(next);}if(save_profile(*captures_.result)){captures_.cancel();if(save_options(next))status_="CALIBRATION SAVED - ENABLE DRIVING ON MAIN WHEEL PAGE";}}
++   if(row>=6&&row<=8){int& a=captures_.axes[row-6];a=reset?-1:std::clamp(a+delta,-1,int(snapshot_.axes.size())-1);if(captures_.step()==7){if(captures_.rebuild(valid_?std::optional<Profile>(profile_):std::nullopt))status_="MANUAL AXES VALIDATED / REVIEW AND SAVE";else status_=captures_.error;}}return;}
++  if(page==3){if(!valid_){status_="SAVE A CALIBRATION FIRST";return;}if(!edit_profile_){edit_profile_=profile_;edit_options_=options_;}auto& s=edit_profile_->config.steering;auto& o=edit_options_;auto change=[&](double& n,double step,double low,double high,double def){n=reset?def:std::clamp(std::round((n+delta*step)*1000)/1000,low,high);};
++   if(row==0&&confirm){int preset=preset_choice_=(preset_choice_+1)%3;preset_name_=preset==0?"ARCADE":preset==1?"DIRECT":"GENTLE";s.gain=1.5;s.deadzone=preset==1?.005:.01;s.response=preset==2?1.1:1;o.driving_degrees=std::min(o.hardware_degrees,preset==0?270.:360.);o.smoothing_ms=preset==1?0:preset==2?20:10;o.slew=preset==1?20:preset==2?10:16;}
++   if((row>=1&&row<=12)||(row>=16&&row<=18))preset_name_="CUSTOM";
++   if(row==1)change(s.gain,.05,.25,2,1.5);if(row==2)change(s.deadzone,.005,0,.2,.01);if(row==3)change(s.response,.05,.5,3,1);if(row==4)change(o.smoothing_ms,5,0,200,20);if(row==5)change(o.limit,.05,.2,1,1);if(row==6)change(o.slew,1,1,20,12);if(row==7)change(o.gas_deadzone,.005,0,.2,.02);if(row==8)change(o.gas_gain,.05,.25,2,1);if(row==9)change(o.gas_curve,.05,.5,3,1);if(row==10)change(o.brake_deadzone,.005,0,.2,.02);if(row==11)change(o.brake_gain,.05,.25,2,1);if(row==12)change(o.brake_curve,.05,.5,3,1);
++   if(row==16){change(o.hardware_degrees,90,90,2520,900);o.driving_degrees=std::min(o.driving_degrees,o.hardware_degrees);}if(row==17)change(o.driving_degrees,15,60,o.hardware_degrees,std::min(270.,o.hardware_degrees));if(row==18&&confirm)o.diagnostics=!o.diagnostics;if(row==21&&confirm)o.game_poll=!o.game_poll;
++   if(row==13&&confirm){if(save_profile(*edit_profile_)&&save_options(edit_options_)){edit_profile_.reset();status_="PHYSICAL RESPONSE SAVED";}else{options_.enabled=false;status_="SAVE FAILED - DRIVING OFF / BACKUPS RETAINED";}return;}if(row==14&&confirm){s.gain=1.5;s.deadzone=.01;s.response=1;const auto enabled=o.enabled;auto bindings=o.buttons;auto extras=o.extras;bool aftertouch=o.crash_aftertouch;double hardware=o.hardware_degrees;bool diag=o.diagnostics,game_poll=o.game_poll;o=Options{};o.game_poll=game_poll;o.hardware_degrees=hardware;o.driving_degrees=std::min(270.,hardware);o.smoothing_ms=10;o.slew=16;o.diagnostics=diag;o.enabled=enabled;o.buttons=bindings;o.extras=extras;o.crash_aftertouch=aftertouch;}if(row<=14||(row>=16&&row<=18)||row==21)status_="RESPONSE DRAFT - APPLY + SAVE TO KEEP";return;}
++  if(page==4){
++   if(row==7||row==8){if(confirm){if(!opened_.g920()||buttons_.size()<11){status_="SELECT A G920 PC-MODE DEVICE FIRST";return;}if(save_options(g920_xbox_preset(options_,row==8)))status_="G920 PRESET SAVED / VERIFY MENU + VIEW / EDIT AS NEEDED";}return;}
++   if(!valid_||profile_.config.device!=snapshot_.device){status_="CALIBRATE THE SELECTED DEVICE FIRST";return;}
++   int target=row>=1&&row<=6?row-1:row>=9&&row<=16?row-3:-1;
++   if(target>=0){if(reset){auto next=options_;if(target<6)next.buttons[target]=-1;else next.extras[target-6]=-1;if(save_options(next))status_="BINDING CLEARED";}else if(confirm){binding_=target;bind_previous_=buttons_;status_="RELEASE TARGET, THEN PRESS ONE WHEEL BUTTON";button_gate_.reset();}}
++   if(row==17&&confirm){auto next=options_;next.buttons.fill(-1);next.extras.fill(-1);if(save_options(next))status_="ALL WHEEL BUTTON BINDINGS CLEARED";}
++   if(row==18&&confirm){auto next=options_;next.crash_aftertouch=!next.crash_aftertouch;if(save_options(next))status_="CRASH AFTERTOUCH OPTION SAVED";}
++  }
++ }
++ void poll_game_input(double now){if(configured_&&valid_&&options_.enabled&&options_.game_poll)sample_source(now,true);}
++ void begin_frame(DriveContext c,double now){
++  if(!valid_||!options_.enabled){suspend();return;}
++  decision_=continuity_.step(c,now,controller_.armed());if(decision_.reset)reset_drive();suspended_=decision_.phase==Phase::Blocked;
++  const int code=int(decision_.phase)*16+int(decision_.reason);if(code!=policy_log_){policy_log_=code;std::fprintf(stderr,"[b3wheel-context] t=%.3f phase=%s reason=%d hard_allowed=%d scene_fresh=%d session=%llu car=%llu reset=%d resumed=%d\n",now,phase_name(decision_.phase),int(decision_.reason),c.permitted,c.fresh,static_cast<unsigned long long>(c.session),static_cast<unsigned long long>(c.car),decision_.reset,decision_.resumed);}
++ }
++ bool driving()const{return decision_.phase==Phase::Driving;}
++ unsigned buttons(std::array<std::uint8_t,32>& report,double now,bool permitted,bool driving,bool paused,bool vrmenu){if(!wheel_button_context(options_.enabled,valid_,valid_&&snapshot_.device==profile_.config.device,opened_.g920()&&!valid_,driving,paused,vrmenu)||binding_>=0||!snapshot_.connected||now<snapshot_.sampled_at||now-snapshot_.sampled_at>.1||!permitted){button_gate_.reset();return 0;}if(decision_.phase==Phase::Hold&&!paused&&!vrmenu){button_gate_.hold_discrete(options_,buttons_);button_gate_.step(options_,buttons_,hat_,ButtonContext::Driving);return 0;}auto result=button_gate_.step(options_,buttons_,hat_,vrmenu?ButtonContext::VR:driving&&!paused?ButtonContext::Driving:ButtonContext::Menu);if(!vrmenu)for(unsigned bit=0;bit<16;bit++)if(result.pressed&(1u<<bit)){report[bit/8]&=std::uint8_t(~(1u<<(bit%8)));int pressure=b3native::input::pressure_byte(static_cast<b3native::input::Ds2>(bit));if(pressure>=0)report[pressure]=255;}return result.raw;}
++ void apply(std::array<std::uint8_t,32>& report,double now,bool route_allowed,bool virtual_grip,bool crash){
++  if(!options_.enabled||!valid_||decision_.phase==Phase::Blocked)return;
++  const bool allowed=route_allowed&&decision_.phase==Phase::Driving;
++  if(allowed&&!pending_){controller_.request_arm(Activation::Fresh);pending_=true;}
++  prepare_response();auto intent=controller_.poll(response_,now,true);
++  if(intent.state!=State::Active&&intent.state!=State::Neutralizing&&intent.state!=State::AwaitArm)pending_=false;
++  if(!allowed){if(intent.active){handoff_.hold(now);filter_stamp_=now;previous_active_=true;}else{reset_drive();continuity_.reset();decision_={};}return;}
++  if(intent.active)intent.steering=std::clamp(intent.steering,-options_.limit,options_.limit);
++  if(intent.active&&!previous_active_){HandoffSettings h;h.slew_per_second=options_.slew;handoff_.configure(h);}
++  if(decision_.resumed&&intent.active){handoff_.hold(now);filter_stamp_=now;}
++  previous_active_=intent.active;
++  Drive native{crash&&options_.crash_aftertouch?report_aftertouch_x(report):report_steering(report),report_pedal(report,14,12),report_pedal(report,15,13),virtual_grip};
++  auto result=handoff_.step(native,intent,now,allowed);const double dt=filter_stamp_?std::clamp(now-filter_stamp_,0.,.1):0;filter_stamp_=now;
++  if(result.physical_steering){double tau=options_.smoothing_ms*.001;filter_value_+=(result.value.steering-filter_value_)*(tau>0?1-std::exp(-dt/tau):1);result.value.steering=filter_value_;}else filter_value_=native.steering;
++  merge_drive(report,result,allowed,crash,options_.crash_aftertouch);
++  if(options_.diagnostics&&intent.active&&(now-response_log_time_>=1||now<response_log_time_)){response_log_time_=now;double travel=snapshot_.axes.size()>std::size_t(profile_.config.steering.axis)?physical_travel(snapshot_.axes[profile_.config.steering.axis],profile_.config.steering):0;std::fprintf(stderr,"[b3wheel-response] physical_deg=%.2f full=%.0f range=%.0f gain=%.2f curve=%.2f target=%.4f delivered=%.4f owner=%s gas=%.3f brake=%.3f crash=%d\n",travel*options_.hardware_degrees*.5,options_.hardware_degrees,options_.driving_degrees,profile_.config.steering.gain,profile_.config.steering.response,intent.steering,result.value.steering,result.physical_steering?"G920":"GAMEPAD / INDEX",result.value.throttle,result.value.brake,crash);}if(last_state_!=int(intent.state)){last_state_=int(intent.state);std::fprintf(stderr,"[b3wheel] state=%d active=%d backend=%s; no FFB\n",last_state_,intent.active,opened_.backend.c_str());}
++ }
++};
++}
+diff --git a/src/b3replay/physical_wheel/sdl_device.h b/src/b3replay/physical_wheel/sdl_device.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/sdl_device.h
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "report.h"
++#include <SDL3/SDL.h>
++#include <sstream>
++#include <cctype>
++namespace burnout::physical {
++inline std::string device_key(SDL_JoystickID id){char guid[33]{};SDL_GUIDToString(SDL_GetJoystickGUIDForID(id),guid,sizeof guid);std::ostringstream s;s<<"SDL3:"<<guid<<':'<<std::hex<<SDL_GetJoystickVendorForID(id)<<':'<<SDL_GetJoystickProductForID(id);return s.str();}
++inline bool wheel_device(SDL_JoystickID id){if(SDL_GetJoystickTypeForID(id)==SDL_JOYSTICK_TYPE_WHEEL)return true;const char* n=SDL_GetJoystickNameForID(id);std::string name=n?n:"";for(char& c:name)c=char(std::tolower(static_cast<unsigned char>(c)));return name.find("g920")!=std::string::npos;}
++inline void read_snapshot_into(SDL_Joystick* joy,const std::string& key,std::uint64_t sequence,double now,Snapshot& s){s.device=key;s.sequence=sequence;s.sampled_at=now;s.connected=joy&&SDL_JoystickConnected(joy);if(!s.connected){s.axes.clear();return;}int count=SDL_GetNumJoystickAxes(joy);if(count<0||count>64){s.connected=false;s.axes.clear();return;}s.axes.resize(count);for(int i=0;i<count;++i)s.axes[i]=normalize_axis(SDL_GetJoystickAxis(joy,i));}
++inline Snapshot read_snapshot(SDL_Joystick* joy,const std::string& key,std::uint64_t sequence,double now){Snapshot s;read_snapshot_into(joy,key,sequence,now,s);return s;}
++
++}
+diff --git a/src/b3replay/physical_wheel/wizard.h b/src/b3replay/physical_wheel/wizard.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/physical_wheel/wizard.h
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: MIT
++// Offline interaction model: caller supplies snapshots and explicit Capture/Back/Cancel.
++#pragma once
++#include "profile.h"
++#include <optional>
++namespace burnout::physical {
++enum class Stage { Idle,Centre,Left,Right,ThrottleRest,ThrottlePressed,BrakeRest,BrakePressed,Review,Complete,Cancelled };
++class Wizard {
++public:
++    bool begin(std::optional<Profile> original,std::string device,int steering,int throttle,int brake,std::string& error){
++        if(original&&!original->valid()){error="Existing profile is unsupported; preserve it";return false;}
++        Config next=original?original->config:Config{};next.device=std::move(device);next.steering.axis=steering;next.throttle.axis=throttle;next.brake.axis=brake;
++        // Validate selection independently of old endpoint values; all selected ranges are captured again.
++        Config selection=next;selection.steering.centre=0;selection.steering.left=-1;selection.steering.right=1;
++        selection.throttle.rest=selection.brake.rest=-1;selection.throttle.pressed=selection.brake.pressed=1;
++        if(!selection.valid()){error="Select a device and separate valid axes";return false;}
++        original_=std::move(original);draft_=next;steps_={Stage::Centre,Stage::Left,Stage::Right};
++        if(throttle>=0){steps_.push_back(Stage::ThrottleRest);steps_.push_back(Stage::ThrottlePressed);}
++        if(brake>=0){steps_.push_back(Stage::BrakeRest);steps_.push_back(Stage::BrakePressed);}
++        steps_.push_back(Stage::Review);index_=0;active_=true;terminal_=Stage::Idle;seen_=false;error.clear();return true;
++    }
++    Stage stage()const{return active_?steps_[index_]:terminal_;}
++    const Config& draft()const{return draft_;}
++    bool capture(const Snapshot& frame,double now,std::string& error){
++        if(!active_||stage()==Stage::Review){error="No capture is pending";return false;}
++        if(!frame.connected||frame.device!=draft_.device){error="Selected device is unavailable";return false;}
++        if(!std::isfinite(now)||!std::isfinite(frame.sampled_at)||now<frame.sampled_at||now-frame.sampled_at>.1){error="Capture needs a fresh monotonic sample";return false;}
++        if(seen_&&(frame.sequence<=last_sequence_||frame.sampled_at<last_time_||now<last_now_)){error="Capture needs a new sample";return false;}
++        const auto s=stage();const int axis=s==Stage::Centre||s==Stage::Left||s==Stage::Right?draft_.steering.axis:s==Stage::ThrottleRest||s==Stage::ThrottlePressed?draft_.throttle.axis:draft_.brake.axis;
++        if(frame.axes.size()>64||axis<0||std::size_t(axis)>=frame.axes.size()||!axis_value(frame.axes[std::size_t(axis)])){error="Selected axis has no valid normalized sample";return false;}
++        Config next=draft_;const double value=frame.axes[std::size_t(axis)];
++        if(s==Stage::Centre)next.steering.centre=value;
++        if(s==Stage::Left){next.steering.left=value;if(std::abs(value-next.steering.centre)<.1){error="Left endpoint is too close to centre";return false;}}
++        if(s==Stage::Right){next.steering.right=value;if(!next.steering.valid()){error="Right endpoint must oppose left across centre";return false;}}
++        if(s==Stage::ThrottleRest)next.throttle.rest=value;
++        if(s==Stage::ThrottlePressed){next.throttle.pressed=value;if(!next.throttle.valid()){error="Throttle travel is too small";return false;}}
++        if(s==Stage::BrakeRest)next.brake.rest=value;
++        if(s==Stage::BrakePressed){next.brake.pressed=value;if(!next.brake.valid()){error="Brake travel is too small";return false;}}
++        if(index_+1==steps_.size()-1&&!next.valid()){error="Captured configuration is invalid";return false;}
++        draft_=next;++index_;seen_=true;last_sequence_=frame.sequence;last_time_=frame.sampled_at;last_now_=now;error.clear();return true;
++    }
++    bool back(){if(!active_||index_==0)return false;--index_;return true;}
++    void cancel(){if(original_)draft_=original_->config;else draft_=Config{};active_=false;terminal_=Stage::Cancelled;}
++    std::optional<Profile> preview()const{
++        if(!active_||stage()!=Stage::Review||!draft_.valid())return std::nullopt;
++        return Profile{1,draft_};
++    }
++    bool finish(Profile& result,std::string& error){auto p=preview();if(!p){error="Complete capture and review before committing";return false;}result=*p;active_=false;terminal_=Stage::Complete;error.clear();return true;}
++private:
++    std::optional<Profile> original_;
++    Config draft_;
++    std::vector<Stage> steps_;
++    std::size_t index_=0;
++    bool active_=false,seen_=false;
++    Stage terminal_=Stage::Idle;
++    std::uint64_t last_sequence_=0;double last_time_=0,last_now_=0;
++};
++} // namespace burnout::physical
 diff --git a/src/b3replay/stereo_frame.cpp b/src/b3replay/stereo_frame.cpp
 new file mode 100644
 --- /dev/null
@@ -10680,20 +11615,27 @@ diff --git a/src/b3replay/xr_gameplay.h b/src/b3replay/xr_gameplay.h
 new file mode 100644
 --- /dev/null
 +++ b/src/b3replay/xr_gameplay.h
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,26 @@
 +#pragma once
 +#include "capture.h"
 +#include <cmath>
 +#include "b3live/menu_input.h"
 +namespace b3replay::xrinput {
-+struct SceneContext { bool known=false,drive=false,crash=false; };
++struct WheelScene {bool world=false,blocked=false,crashed=false,held=false;std::uint64_t session=0,car=0;};
++struct SceneContext { bool known=false,drive=false,crash=false;WheelScene wheel; };
 +inline SceneContext scene_context(const Tick& t){
-+ SceneContext c;c.known=bool(t.menu);if(!c.known)return c;
-+ bool player=false;for(const auto& v:t.vehicles)player=player||(v.player==0&&v.kind==VehicleKind::kRaceCar);
++ SceneContext c;c.known=bool(t.menu);bool player=false;
++ for(const auto& v:t.vehicles)if(v.player==0&&v.kind==VehicleKind::kRaceCar){player=true;c.wheel.car=v.data;}
 + bool prompt=false;if(t.hud)for(const auto& o:t.hud->objects)prompt=prompt||o.pc==0x003D7B40u;
-+ const bool blocked=t.fe_car||t.host_hold||t.replay!=0||t.menu->text_entry||!t.menu->selects.empty()||prompt;
++ c.wheel.blocked=t.fe_car||t.replay!=0||(t.menu&&(t.menu->text_entry||!t.menu->selects.empty()))||prompt;
++ c.wheel.world=t.track_on&&t.route_base&&t.route_size&&t.route_units>0&&t.crash.valid&&t.crash.stage&&t.logic_vtable;
++ c.wheel.held=t.host_hold;
++ c.wheel.crashed=t.blur.crashed||t.cam.crash!=0;
++ if(c.wheel.world){std::uint64_t h=14695981039346656037ull;for(std::uint64_t n:{t.crash.stage,std::uint64_t(t.route_base),std::uint64_t(t.route_size),std::uint64_t(t.route_units),std::uint64_t(t.logic_vtable)}){for(unsigned i=0;i<8;i++){h^=n&255;h*=1099511628211ull;n>>=8;}}c.wheel.session=h?h:1;}
++ if(!c.known)return c;
++ const bool blocked=c.wheel.blocked||t.host_hold;
 + c.drive=!blocked&&t.track_on&&t.cam.valid&&t.route_size&&t.current_unit>=0&&player;
-+ c.crash=c.drive&&(t.blur.crashed||t.cam.crash!=0);return c;
++ c.crash=c.drive&&c.wheel.crashed;return c;
 +}
 +inline bool gameplay_context(bool native,SceneContext scene,double age){
 + return std::isfinite(age)&&age>=0&&age<.15&&scene.known?scene.drive:native;
@@ -11814,7 +12756,7 @@ diff --git a/src/b3replay/xr_mod_menu.h b/src/b3replay/xr_mod_menu.h
 new file mode 100644
 --- /dev/null
 +++ b/src/b3replay/xr_mod_menu.h
-@@ -0,0 +1,859 @@
+@@ -0,0 +1,870 @@
 +#pragma once
 +#include "xr_hud_scope.h"
 +#include "xr_profile_path.h"
@@ -11878,6 +12820,7 @@ new file mode 100644
 +inline void apply_index_preset(Settings& v,int preset){static const int a[4][9]={{24,100,100,0,100,100,100,0,0},{12,100,110,15,100,100,100,0,1},{18,85,140,35,85,100,100,0,1},{12,125,100,10,100,100,100,0,1}};const auto& p=a[std::clamp(preset,0,3)];v.index_deadzone=p[0];v.index_gain=p[1];v.index_curve=p[2];v.index_smoothing=p[3];v.index_limit=p[4];v.index_left_range=p[5];v.index_right_range=p[6];v.index_centre=p[7];v.index_linear=p[8];}
 +inline int index_response_preset(const Settings& v){for(int i=0;i<4;i++){auto next=v;apply_index_preset(next,i);if(index_response_values(next)==index_response_values(v))return i;}return -1;}
 +enum class Page {
++  Physical, PhysicalDevices, PhysicalCal, PhysicalTune, PhysicalButtons,
 +  Home,
 +  Camera,
 +  Hood,
@@ -11892,6 +12835,7 @@ new file mode 100644
 +};
 +enum class Action {
 +  None,
++  PhysicalInput,
 +  Changed,
 +  Close,
 +  Recenter,
@@ -11921,11 +12865,15 @@ new file mode 100644
 +  std::vector<std::string> hud_catalog_rows={"CAPTURE A RACE HUD FIRST","BACK"},hud_tool_rows={"SELECT AN ELEMENT FIRST","BACK"};
 +  std::vector<std::string> hud_element_rows={"RESUME A RACE TO CAPTURE HUD","BACK"};
 +  std::string driver_status = "ENTER COCKPIT TO CHECK";
++  static int physical_page(Page p){return p==Page::Physical?0:p==Page::PhysicalDevices?1:p==Page::PhysicalCal?2:p==Page::PhysicalTune?3:p==Page::PhysicalButtons?4:-1;}
++  std::vector<std::string> physical_rows={"OPEN PHYSICAL WHEEL SETUP","BACK"};
 +  static Page parent(Page p) {
++    if(physical_page(p)>=0)return p==Page::Physical?Page::Home:Page::Physical;
 +    return p==Page::IndexResponse?Page::Wheel:p==Page::HudTools?Page::HudElements:p==Page::HudCatalog?Page::Hud:p==Page::WheelAdvanced?Page::WheelResponse:p==Page::HudElements?Page::Hud:(p==Page::WheelComfort||p==Page::WheelResponse)?Page::Wheel:p==Page::WheelPosition?Page::Wheel:p == Page::Hood || p == Page::Driver ? Page::Camera : Page::Home;
 +  }
 +  static const char *title(Page p) {
 +    switch (p) {
++    case Page::Physical:return "PHYSICAL WHEEL / PEDALS";case Page::PhysicalDevices:return "SELECT INPUT DEVICE";case Page::PhysicalCal:return "PAUSED WHEEL CALIBRATION";case Page::PhysicalTune:return "PHYSICAL STEERING / PEDAL RESPONSE";case Page::PhysicalButtons:return "PHYSICAL WHEEL BUTTONS";
 +    case Page::HudElements:return "INDIVIDUAL HUD ELEMENTS";
 +    case Page::WheelComfort:return "WHEEL GRIP AND COMFORT";
 +    case Page::WheelResponse:return "STEERING RESPONSE AND PRESETS";
@@ -11964,6 +12912,7 @@ new file mode 100644
 +  }
 +  std::vector<std::string> rows() const {
 +    const auto &c = values.camera;
++    if(physical_page(page)>=0)return physical_rows;
 +    switch (page) {
 +    case Page::Home:
 +      return {"CAMERA",
@@ -11975,7 +12924,7 @@ new file mode 100644
 +              "CONTROLS",
 +              "DIAGNOSTICS",
 +              "VIRTUAL STEERING WHEEL", "REAR VIEW - ALL CAMERAS",
-+              "RACE VISIBILITY", "COCKPIT / PER-CAR SAVES", "INDEX BINDINGS / CALIBRATION", "BACK TO GAME PAUSE"};
++              "RACE VISIBILITY", "COCKPIT / PER-CAR SAVES", "INDEX BINDINGS / CALIBRATION", "PHYSICAL WHEEL / PEDALS", "BACK TO GAME PAUSE"};
 +    case Page::Navigation: {
 +      const auto& n=values.navigation;
 +      return {std::string("COURSE ARROWS: ")+on(n.course),std::string("FINISH / CHECKPOINTS: ")+on(n.finish),
@@ -12139,7 +13088,8 @@ new file mode 100644
 +      case 9:page=Page::Rear;break;
 +      case 11:page=Page::CockpitSetup;break;
 +      case 12:page=Page::IndexBindings;break;
-+      case 13:
++      case 13:page=Page::Physical;break;
++      case 14:
 +        return Action::Close;
 +      }
 +      selected = 0;
@@ -12150,6 +13100,7 @@ new file mode 100644
 +        return back();
 +      return Action::None;
 +    }
++    if(physical_page(page)>=0){if(page==Page::Physical&&(event&xrinput::Confirm)){if(selected==2){page=Page::PhysicalDevices;selected=0;return Action::None;}if(selected==3){page=Page::PhysicalCal;selected=0;return Action::None;}if(selected==4){page=Page::PhysicalTune;selected=0;return Action::None;}if(selected==5){page=Page::PhysicalButtons;selected=0;return Action::None;}}return Action::PhysicalInput;}
 +    if(page==Page::HudElements){
 +      if(selected==11)return event&xrinput::Confirm?Action::SaveHud:Action::None;
 +      if(selected==12)return event&xrinput::Confirm?Action::CancelHud:Action::None;
@@ -12366,7 +13317,9 @@ new file mode 100644
 +    std::vector<std::string> out = {std::string("BURNOUT VR / ") + title(page),
 +                                    ""};
 +    auto r = rows();
-+    for (std::size_t i = 0; i < r.size(); ++i)
++    std::size_t begin=0,end=r.size();
++    if(physical_page(page)>=0&&r.size()>10){begin=std::size_t(std::clamp(selected-4,0,int(r.size())-10));end=begin+10;out.push_back("ROWS "+std::to_string(begin+1)+"-"+std::to_string(end)+" / "+std::to_string(r.size())+" - DPAD SCROLLS");}
++    for (std::size_t i = begin; i < end; ++i)
 +      out.push_back((int(i) == selected ? "> " : "  ") + r[i]);
 +    out.push_back("");
 +    out.push_back("DPAD ADJUST / A CHOOSE / B BACK / X DEFAULT");

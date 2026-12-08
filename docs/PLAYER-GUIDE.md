@@ -1,6 +1,6 @@
-# Burnout 3 VR DK — 0.2.0-beta.1 - Per Car Camera and Hud Support - Full campaign set up pending.
+# Burnout 3 VR DK — 0.3.0-beta.1 — Controller and physical wheel update
 
-Release candidate - Public Beta Update - Per Car Camera and Hud settings with fully customizable native art hud
+Public Beta Update — G920 wheel/pedals, in-game setup and expanded controller profiles. Full campaign calibration remains in progress.
 
 Thank you to everyone who supports this project: playing, testing, reporting issues, sharing feedback, watching the work, all helps keep it going and gives me the opportunity to share more fun new passion projects with you. This has quickly become something I can lose an evening playing around with and so I feel it's worth sharing. If you feel it's worth sharing. Please do. Your support makes continuing to build and rework the project all the more worthwhile.
 
@@ -10,6 +10,9 @@ This update brings forward the much-improved Index steering and gameplay work, m
 
 - Tracked stereo racing with the game's normal camera cycle plus adjustable Hood and Driver views.
 - Improved Index thumbstick/virtual-wheel steering handoff, grip behavior and response controls. One- and two-handed virtual steering are optional; a gamepad is still a complete way to play.
+- Core OpenXR interaction profiles for Index, Touch-style controllers, Vive wands, Microsoft motion controllers and a limited simple-controller fallback. These are compatibility bindings; Index is the owner-tested headset/controller combination. Other hardware needs qualification.
+- Optional Logitech G920 wheel/pedals, SDL and DirectInput discovery, in-game calibration/live-axis review, full hardware range capture and separate driving range, response/pedal tuning and editable Xbox-style buttons.
+- Held fresh accelerator input can be accepted at the race start or after a camera/crash transition. Stale input, focus loss and actual menu/pause boundaries remain guarded; digital buttons require release across contexts.
 - Gas, brake, Boost/Impact Time, Crashbreaker and menu controls through the supported Index mapping. This candidate fixes native-menu Back and makes A confirm / B back on either Index controller. Gameplay face-button bindings retain their separate roles.
 - Per-car hood/seat positions and virtual-wheel mounts, with automatic saving when enabled and estimates for cars you have not adjusted yet.
 - Individual HUD elements: identify/select, show/hide, lock, position, scale and head/car anchoring. Layouts save by car, race, camera and HUD element. Choose Shared, This car, This race or This car + this race; existing edits remain the inherited fallback. Car/head anchors and seat fit are retained.
@@ -17,14 +20,14 @@ This update brings forward the much-improved Index steering and gameplay work, m
 - Desktop mirroring and optional per-eye FSR1 with a native-rendering fallback.
 - A portable launcher with common VR settings, named calibration profiles, import into a new profile, calibration backups, clearer preflight progress/cancellation, local diagnostics and project/support links, a sidebar, original racing artwork, local JPG/PNG backgrounds and saved dimming/text size.
 
-The release candidate is based on the P21 gameplay build tested on Index, plus focused menu-navigation, portable-save and scoped HUD persistence fixes. The new launcher borrows design lessons from our CTR release and Bulletstorm launcher while using original artwork and implementation. Separate rendering and hardware experiments are not silently included.
+This update builds on the earlier public beta with the P32 driving/input work tested by the owner on Index and a Logitech G920. The owner won a race at steering gain 1.5; new calibrations and response resets now use that gain. Existing saved gain and calibration are preserved. Release-only fixes allow wheel settings on the chosen package drive. The new launcher borrows design lessons from our CTR release and Bulletstorm launcher while using original artwork and implementation. Separate rendering and hardware experiments are not silently included.
 
 ## Download and setup
 
 1. Extract the complete Windows x64 ZIP to a writable folder, separate from your native installation. Keep the executable, `bin`, `data`, `defaults`, `docs` and license files together.
 2. Open **Burnout3VR.exe**. Select your existing **[Burnout3 Native 1.4.0](https://github.com/u0rhs/burnout3-native/releases/tag/v1.4.0)** `native_play.exe` and your own compatible **USA / SLUS_210.50 ISO**. The launcher reads the ISO in place.
 3. Start SteamVR yourself. Use **Check Setup**, then **Play in VR**. SteamVR can be detected or selected manually.
-4. Choose gamepad or enable the optional Index/virtual steering controls. Pause normally and open the VR menu to adjust your experience.
+4. Choose gamepad or optional controller/virtual steering. For a G920, pause and open **VR menu > Physical Wheel / Pedals**. Scan/select the device, run **Calibration / Live Axes**, save, then enable **Physical Driving**. No external calibration app is needed.
 
 Target: Windows 10/11 x64, installed .NET Framework 4.8, SteamVR/OpenXR, at least 20 GiB free on the package drive and 4 GiB available RAM. Start with a gamepad nearby. The launcher is unsigned. No native host, retail game data, game assets or personal saves are included. No installation files are replaced, and there is no automatic updater or log upload.
 
@@ -52,11 +55,21 @@ Gameplay mappings can be customized in the VR menu. Menu A/B remain fixed so rem
 
 For wheel alignment, use **Wheel Setup (Paused)** and the per-car wheel-position controls. Adjust your cockpit seat first, then align the virtual wheel. Use the HUD element catalog to select individual pieces; choose Head or Car anchoring and save the layout. Autosave status and errors are shown in the VR menu.
 
+### G920 setup and controls
+
+Use the current Logitech driver, connect the powered wheel and pedals, and launch with a gamepad or Index controls nearby. In the in-game physical-wheel page, capture centre, full left/right hardware stops and each pedal released/fully pressed. Do not restrict hardware capture to your intended driving angle: **900° hardware / 270° total driving range** is the starting point. **Steering gain defaults to 1.5**, with adjustable centre curve, deadzone, smoothing, limit and slew. Review live axes, save, then enable driving. Existing calibration and gains are never silently overwritten.
+
+Default G920 preset: wheel steering; right pedal gas; brake pedal brake; A Boost/Impact Time or menu Confirm; B Crashbreaker or menu Back; X look back; Y camera/VR menu; Menu pause; View music/select; D-pad navigation; **left paddle brake/drift**, **right paddle Boost/Impact Time**. Menu/View alternate preset and individual button learning are available. Buttons can differ by driver/backend, so verify them in the in-game page. Force feedback stays off. No shifter is required.
+
+The wheel shares driving with gamepad and Index: deliberate native/Index steering can take priority; move the physical wheel to reclaim it. Fresh analog input may resume while already held; this is intentional for race starts. Actual pause/focus loss or invalid/disconnected samples suppress physical driving. A saved **Game-loop SDL polling** option permits diagnostic comparison; DirectInput remains window-polled. Do not switch input sources in a hazardous situation while checking an unfamiliar mapping.
+
+Physical calibration is package-local in `userdata/wheel/g920.wheel` and `g920-control.txt`, shared across named VR profiles. Back up the **entire userdata folder** to keep career, camera/HUD/wheel placements, and physical calibration together. No personal calibration is shipped.
+
 ## FAQ
 
 **Do I need motion controllers or a physical wheel?**
 
-No. A gamepad remains a full gameplay option. Index steering is optional. Physical-wheel/G920 driving and force feedback are not enabled in this beta.
+No. A gamepad remains a full gameplay option. Tracked-controller steering and G920 wheel/pedals are optional. Force feedback is OFF; clutch and shifter are optional and are not required for driving. Other physical wheel models need testing and manual axis/button calibration.
 
 **Are all cars and races already calibrated?**
 
@@ -96,7 +109,7 @@ Build version, headset/refresh rate, car, track/event, camera, input method, rel
 
 ## Testing and limitations
 
-The owner completed extended P21 gameplay on Index and reported substantially improved steering and overall playability. The release renderer passed **153 CPU cases / 1,812,450 checks**, with build/link and interface checks. Those checks do not replace headset acceptance of menu navigation and scoped HUD event identity, or visual testing of the new launcher flow. The bundled validation report will record the final noninteractive packaging checks.
+The owner completed extended Index gameplay and a successful G920 race on the P32 baseline. The release renderer passed **208 CPU cases / 1,822,442 checks**, with build/link and interface checks. The final default-gain and portable-path changes passed CPU checks but have not had a new headset run. Other headsets, every car/event, hardware combinations and full campaign calibration are not yet qualified. The bundled validation report records packaging checks.
 
 Not every vehicle, event, camera or headset has acceptance. Cockpit visibility, HUD defaults, rear-view cost and occasional hitches still need fine tuning. Defaults are starting points. Save your own placement and comfort settings, and keep a working backup when experimenting.
 
