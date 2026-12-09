@@ -1,13 +1,17 @@
-# Burnout 3 VR DK — 0.3.1-beta.1
+# Burnout 3 VR DK — 0.3.2-beta.1
 
-Guarded input and Logitech G920 acceptance update. The owner tested held pedals, camera/crash transitions and handoff on Index/G920 and reported excellent playability. Original gamepad and optional Index virtual steering remain supported. Full campaign calibration continues.
+Mirror and end-of-race results fixes, with the movable paused VR menu. Devon accepted the P44 mirror/results build on Index/G920 and authorized this public beta. Original gamepad controls, optional Index steering, G920 controls and existing calibration remain supported. Full campaign/per-car setup continues.
 
-Download the complete Windows x64 ZIP from [Releases](https://github.com/CR4zyHoBb1T52P1Ck/burnout3_vr_dk/releases/tag/v0.3.1-beta.1), extract to a writable folder and open **Burnout3VR.exe**. Supply your existing Native 1.4.0 host and compatible owned USA ISO; neither is included. Close the game yourself and back up/carry over your entire `userdata` folder when upgrading. No personal settings or saves are shipped.
+Download the complete [Windows x64 release](https://github.com/CR4zyHoBb1T52P1Ck/burnout3_vr_dk/releases/tag/v0.3.2-beta.1), extract it to a writable folder and open **Burnout3VR.exe**. Supply your existing Native 1.4.0 host and compatible owned USA ISO; neither is included. Close the game yourself and back up/carry over your **entire `userdata` folder** when upgrading. No personal saves or calibration are shipped.
 
-See [Player guide](docs/PLAYER-GUIDE.md) for setup, controls, calibration, diagnostics, FAQ and support. Guarded asynchronous input is enabled by default; its launcher checkbox selects the legacy path for the next launch if needed. Existing settings are retained. G920 steering gain for new calibrations is 1.5, force feedback is off and the shifter is optional.
+- Rear-view placement now remains valid as the car travels through world coordinates. **Rear View > Recover Mirror in Front of Head** restores a visible/unlocked mirror. Use the HUD editor for placement, visibility, lock, head/car anchors and dragging.
+- **Race Visibility > Pre-Race / Stage Screens > Results** offers headset anchoring (default), or a car-anchored screen with the VR camera at your calibrated per-car seat. Screen distance and width save independently. Unavailable car/stereo views fall back to the headset panel.
+- Pause normally, then Y / Index left-stick click opens the VR menu. Point and use A/trigger; grip to move/rotate, grip a corner to scale, B to cancel/back. The menu offers placement, lock, reset, laser and optional haptic settings. Menu placement is included in profile backups/import. The launcher can select the legacy menu for the next launch.
 
-This also includes rear-view dragging and supported race-panel placement/anchoring/frame-bar controls from P34. Native/per-eye FSR1 remains available. DLSS and the next spatial-menu interaction experiments are not active release features. Other headsets/controllers need qualification.
+See the [Player guide](docs/PLAYER-GUIDE.md) for setup, controls, calibration, profiles, diagnostics, FAQ and support. G920 steering gain for new calibration is 1.5; the shifter is optional and physical force feedback remains off. Guarded/legacy acquisition remains selectable for the next launch.
 
-This curated public source overlay contains no generated retail code, game assets, personal data or private development history. [Build provenance](docs/BUILDING.md), `UPSTREAM.json` and bundled notices pin the native/SDL changes. Apply both source patches to their exact revisions.
+Native/per-eye FSR1 remains the upscaler. DLSS, temporal jitter, frame generation, experimental composition/depth capture and physical-wheel force feedback are not enabled in this release. Index/G920 owner acceptance does not establish every car/event/headset/controller. There is no automatic updater, upload or timed shutdown.
 
-[Source and issues](https://github.com/CR4zyHoBb1T52P1Ck/burnout3_vr_dk) · [YouTube](https://www.youtube.com/@DevDoesDevThings) · [Support on Ko-fi](https://ko-fi.com/devdoesdevthings)
+This curated public source overlay contains no generated retail code, game assets, personal data or private development history. [Build provenance](docs/BUILDING.md), `UPSTREAM.json` and bundled notices pin native/SDL changes. Thank you to everyone playing, testing, reporting, sharing and supporting the work.
+
+[Source/issues](https://github.com/CR4zyHoBb1T52P1Ck/burnout3_vr_dk) · [YouTube](https://www.youtube.com/@DevDoesDevThings) · [Ko-fi](https://ko-fi.com/devdoesdevthings) · [CTR VR](https://github.com/CR4zyHoBb1T52P1Ck/CTR-VR) · [Bulletstorm VR](https://github.com/CR4zyHoBb1T52P1Ck/BULLETSTORM_VR_DKMOD) · [Portal VR](https://github.com/CR4zyHoBb1T52P1Ck/PORTAL_STEAM_FRAME_STANDALONE_VR)

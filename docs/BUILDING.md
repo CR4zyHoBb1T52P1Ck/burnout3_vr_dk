@@ -13,7 +13,7 @@ git -C <native-tree> apply <this-repo>/patches/burnout3-native-vr.patch
 python tools/build-renderer.py --native <native-tree> --sdl <patched-sdl-prefix> --mingw <mingw64> --output <new-build-folder>
 ```
 
-The renderer-only script compiles the verified 93-unit translation list and static link libraries used for P36; it does not build or run the native game or copy game data. It needs 8 GiB available RAM and 20 GiB free. Version/date metadata differs for a public rebuild: bit-identical output is not promised. The release ships the exact owner-accepted P36 renderer DLL; only the portable launcher version text was rebuilt.
+The renderer-only script compiles the verified 93-unit translation list and static link libraries used for the fully rebuilt P44 baseline; it does not build or run the native game or copy game data. It needs 8 GiB available RAM and 20 GiB free. Version/date metadata differs for a public rebuild: bit-identical output is not promised. The release ships the exact owner-accepted P44 renderer DLL; the portable launcher is rebuilt with public labels.
 
 Build the portable launcher with Windows PowerShell and installed .NET Framework 4.8 C# compiler:
 
@@ -30,3 +30,5 @@ One development HUD fallback path remains in the exact P9 renderer source. The p
 The physical wheel bridge additionally links dxguid and cfgmgr32 (DirectInput and read-only Windows device diagnostics). It creates no force-feedback effects. The launcher supplies an absolute B3_WHEEL_PROFILE ending in g920.wheel under package userdata/wheel; end users are not required to use H:. The owner development checkout remains on H:.
 
 Synthetic controller/wheel/menu checks: `python tools/check-vr-cpu.py --native <patched-native-tree> --mingw <mingw64> --output <new-test-folder>`. This statically inspects the CPU test executable before running it; only Kernel32/MSVCRT imports are accepted. It does not load SDL or enumerate hardware.
+
+P44 first rebuilt all 93 units. The accepted results-choice revision then rebuilt live.cpp after a complete include-graph audit, reusing 92 hash-verified P44 objects. The distributed renderer is the exact accepted revision; no P43 experimental renderer is included. Public rebuilds remain renderer-only.

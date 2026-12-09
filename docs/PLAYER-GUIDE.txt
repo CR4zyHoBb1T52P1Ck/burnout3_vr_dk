@@ -1,4 +1,4 @@
-# Burnout 3 VR DK — 0.3.1-beta.1 — Guarded input and steering wheel acceptance
+# Burnout 3 VR DK — 0.3.2-beta.1 player guide
 
 Public Beta Update — guarded asynchronous input, G920 acceptance and presentation improvements. Full campaign calibration remains in progress.
 
@@ -14,7 +14,7 @@ This update brings forward the much-improved Index steering and gameplay work, m
 - Optional Logitech G920 wheel/pedals, SDL and DirectInput discovery, in-game calibration/live-axis review, full hardware range capture and separate driving range, response/pedal tuning and editable Xbox-style buttons.
 - Guarded SDL asynchronous acquisition and an input owner thread move device scan/open/close/read work out of the native input mutex. Cached readers do not wait for driver reads; stale samples neutralize and fresh analog can recover.
 - Held fresh accelerator input can be accepted at the race start or after a camera/crash transition. Stale input, focus loss and actual menu/pause boundaries remain guarded; digital buttons require release across contexts.
-- Gas, brake, Boost/Impact Time, Crashbreaker and menu controls through the supported Index mapping. This candidate fixes native-menu Back and makes A confirm / B back on either Index controller. Gameplay face-button bindings retain their separate roles.
+- Gas, brake, Boost/Impact Time, Crashbreaker and menu controls through the supported Index mapping. This beta retains native-menu Back fixes and makes A confirm / B back on either Index controller. Gameplay face-button bindings retain their separate roles.
 - Per-car hood/seat positions and virtual-wheel mounts, with automatic saving when enabled and estimates for cars you have not adjusted yet.
 - Individual HUD elements: identify/select, show/hide, lock, position, scale and head/car anchoring. Layouts save by car, race, camera and HUD element. Choose Shared, This car, This race or This car + this race; existing edits remain the inherited fallback. Car/head anchors and seat fit are retained.
 - Rear-view dragging in the paused HUD editor, and car/head anchoring, placement, distance and optional frame-bar controls for supported race panels.
@@ -22,7 +22,7 @@ This update brings forward the much-improved Index steering and gameplay work, m
 - Desktop mirroring and optional per-eye FSR1 with a native-rendering fallback.
 - A portable launcher with common VR settings, named calibration profiles, import into a new profile, calibration backups, clearer preflight progress/cancellation, local diagnostics and project/support links, a sidebar, original racing artwork, local JPG/PNG backgrounds and saved dimming/text size.
 
-This release includes the P36 guarded-input renderer tested by the owner on Index and Logitech G920. The owner reported successful held-pedal, camera/crash-transition and input-handoff checks. New calibrations retain steering gain 1.5; existing calibration and gain are preserved. This is owner acceptance on that setup, not proof for every driver/controller or a measured FPS improvement. The launcher retains the CTR/Bulletstorm design lessons and original artwork. Separate DLSS and new spatial-menu experiments are not included.
+This release ships the owner-accepted P44 renderer: mirror world-placement fixes, headset/car result choices and the movable paused VR menu, retaining the accepted guarded input and Index/G920/gamepad work. Existing calibration/gain remain preserved. The portable launcher is rebuilt with public-version labels; its backend checks complement owner acceptance. No all-device or measured GPU-performance claim is made.
 
 ## Download and setup
 
@@ -137,3 +137,14 @@ Thank you to **u0rhs and the burnout3-native contributors**, the **SDL**, **Khro
 - [YouTube — DevDoesDevThings](https://www.youtube.com/@DevDoesDevThings)
 
 Unofficial fan project; no affiliation or endorsement by the original game owners, Valve or upstream maintainers is implied. Game assets remain their owners' property. Read the bundled license and third-party notices.
+
+
+## 0.3.2 menu, mirrors and results
+
+Pause normally, then Y / Index left-stick click opens the movable VR menu. A/trigger selects, grip moves/rotates, corners resize, B cancels/backs out. The menu-placement page controls save/reset, lock, laser/hover feedback and optional haptic feedback. The portable launcher offers a legacy-menu next-launch switch. `menu-panel-layout.txt` joins profile backup/import.
+
+Mirrors use world-space placement checks independently of saved local HUD limits. Rear View > Recover Mirror in Front of Head restores a visible/unlocked mirror while retaining other HUD edits. Place / Drag Mirror in HUD Editor exposes position, scale, visibility, lock and Head/Car anchors.
+
+Race Visibility > Pre-Race / Stage Screens > Results offers Headset anchor (default) or Car anchor + near-car seat view, with saved distance and width. Car mode uses your calibrated seat and overrides the renderer camera before stereo preparation/culling; unsupported car/stereo cases use a readable headset fallback. Completed score state is independent of optional replay support. Settings schema 15 retains older profiles; no old file is rewritten by extraction. Keep the old folder/backup for rollback.
+
+The release retains native/per-eye FSR1, accepted gamepad/Index/G920 controls and disabled physical force feedback. Experimental DLSS/depth/composition work is separate.

@@ -25,7 +25,7 @@ identity=json.loads((D/'b3-xr-source.json').read_text())
 if identity.get('source_commit')!='ac226f443d79aac0e02ce34d9ca3bfcf044a582a' or identity.get('patch_sha256')!=hashlib.sha256((repo/'patches/SDL-OpenXR.patch').read_bytes()).hexdigest():raise SystemExit('SDL source/repair identity differs')
 version=O/'version.cpp';version.write_text('#include "b3report/version.h"\nnamespace b3port {const char* version(){return "1.4.0+253c6656-openxr-beta.1";}const char* build_date(){return __DATE__;}}\n')
 units=json.loads((repo/'tools/renderer-units.json').read_text());objects=[]
-flags=['-std=c++20','-O2','-DNDEBUG','-Wall','-Wextra','-ffp-contract=off','-DB3_OPENXR','-I'+str(S/'include'),'-I'+str(S/'src/b3gfx'),'-I'+str(D/'include')]
+flags=['-std=c++20','-O2','-DNDEBUG','-Wall','-Wextra','-ffp-contract=off','-DB3_OPENXR','-I'+str(S/'include'),'-I'+str(S/'src/b3gfx'),'-I'+str(S/'src/b3replay'),'-I'+str(D/'include')]
 def compile_one(item):
  i,relative=item;source=version if relative.startswith('../') else S/relative
  obj=O/'objects'/(str(i)+'.o');tool='gcc.exe' if source.suffix=='.c' else 'g++.exe'

@@ -396,7 +396,7 @@ diff --git a/include/b3gfx/xr_frame.h b/include/b3gfx/xr_frame.h
 new file mode 100644
 --- /dev/null
 +++ b/include/b3gfx/xr_frame.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,82 @@
 +// Runtime-neutral XR frame data. Including this header never loads a runtime.
 +#ifndef B3GFX_XR_FRAME_H
 +#define B3GFX_XR_FRAME_H
@@ -419,8 +419,19 @@ new file mode 100644
 +// Metres in the yaw-recentered LOCAL frame. Does not alter tracking, camera or gamepad input.
 +struct PanelLayout {
 +    bool visible = true;
++    // Optional absolute LOCAL-space pose. Legacy yaw-relative panels stay unchanged.
++    bool free_pose = false;
++    float aspect = .75f; // explicit free-pose height/width, shared with laser hit model
++    Pose local_pose;
 +    float x = 0, height = -.65f, distance = 1.8f, width = 1.0f;
 +    bool valid() const {
++        if(free_pose){
++            if(!std::isfinite(aspect)||aspect<.25f||aspect>2)return false;
++            if(!local_pose.position_valid||!local_pose.orientation_valid)return false;
++            double radius=0,norm=0;for(float v:local_pose.position){if(!std::isfinite(v))return false;radius+=double(v)*v;}
++            for(float v:local_pose.orientation){if(!std::isfinite(v))return false;norm+=double(v)*v;}
++            if(radius>400||std::abs(norm-1)>.001)return false;
++        }
 +        return std::isfinite(x) && std::abs(x) <= 3 && std::isfinite(height) && std::abs(height) <= 3 &&
 +               std::isfinite(distance) && distance >= .5f && distance <= 5 &&
 +               std::isfinite(width) && width >= .25f && width <= 4;
@@ -433,7 +444,11 @@ new file mode 100644
 +    float trigger_value=0,grip_value=0,trackpad_force=0,grip_force=0;bool grip_force_active=false;
 +    float stick_x=0,stick_y=0;
 +};
++struct MenuFeedbackRequest {std::uint64_t frame=0,epoch=0;float amplitude=0,duration_ms=0;};
++struct MenuFeedback {bool enabled=false,visible=false,paused=false;std::uint64_t epoch=0;std::array<MenuFeedbackRequest,2> hands;};
 +struct Frame {
++    // Default silent. Live menu dispatch must supply current frame/epoch intents.
++    MenuFeedback menu_feedback;
 +    temporal::ContextData temporal;
 +    std::uint64_t id = 0;
 +    std::int64_t display_time = 0;
@@ -562,6 +577,36 @@ new file mode 100644
 + Hitch sample(const std::array<double,9>& values,double now){Hitch out;if(!std::isfinite(now)||now<0)return out;for(unsigned i=0;i<9;i++){double n=values[i];if(!std::isfinite(n)||n<0)return {};out.total+=n;if(n>out.largest){out.largest=n;out.stage=i;}}if(!std::isfinite(out.total))return {};if(out.total<50)return out;if(reported_&&now>=last_&&now-last_<1){++suppressed_;return out;}out.report=true;out.suppressed=suppressed_;suppressed_=0;last_=now;reported_=true;return out;}
 +};
 +}
+diff --git a/include/b3gfx/xr_menu_feedback.h b/include/b3gfx/xr_menu_feedback.h
+new file mode 100644
+--- /dev/null
++++ b/include/b3gfx/xr_menu_feedback.h
+@@ -0,0 +1,25 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <array>
++#include <cmath>
++#include <cstdint>
++namespace b3feedback {
++struct Context {std::uint64_t frame=0,epoch=0;double now=0;bool focused=false,paused=false,menu=false,session=false,bound=false;std::array<bool,2> tracked{};};
++struct Request {std::uint64_t frame=0,epoch=0;int hand=-1;double amplitude=0,duration_ms=0;};
++struct Pulse {bool ready=false;int hand=-1;float amplitude=0;std::int64_t duration_ns=0;};
++class Gate {
++ std::array<std::uint64_t,2> sent_{};std::array<double,2> after_{},strength_{};std::uint64_t epoch_=0;double last_=-1;
++public:
++ Pulse qualify(const Context& c,const Request& r,bool enabled){
++  if(!std::isfinite(c.now)||c.now<0)return {};
++  if(c.now<last_){last_=c.now;return {};}
++  if(epoch_!=c.epoch){sent_={};after_={};strength_={};epoch_=c.epoch;}last_=c.now;
++  if(!enabled||!c.frame||!c.epoch||!c.focused||!c.paused||!c.menu||!c.session||!c.bound||r.frame!=c.frame||r.epoch!=c.epoch||r.hand<0||r.hand>1||!c.tracked[r.hand]||!std::isfinite(r.amplitude)||r.amplitude<=0||r.amplitude>1||!std::isfinite(r.duration_ms)||r.duration_ms<5||r.duration_ms>80)return {};
++  const unsigned h=r.hand;if(c.frame<=sent_[h]||(c.now<after_[h]&&r.amplitude<=strength_[h]))return {};
++  sent_[h]=c.frame;after_[h]=c.now+.08;strength_[h]=r.amplitude;
++  return {true,r.hand,float(r.amplitude),std::int64_t(std::llround(r.duration_ms*1000000.))};
++ }
++};
++// Returned intents are for XR controller vibration only. This module never
++// loads OpenXR, issues a pulse, retries failures or invokes wheel force feedback.
++} // namespace b3feedback
 diff --git a/include/b3gfx/xr_session.h b/include/b3gfx/xr_session.h
 new file mode 100644
 --- /dev/null
@@ -7356,7 +7401,7 @@ diff --git a/src/b3gfx/xr_sdl.cpp b/src/b3gfx/xr_sdl.cpp
 new file mode 100644
 --- /dev/null
 +++ b/src/b3gfx/xr_sdl.cpp
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,375 @@
 +#include "xr_sdl.h"
 +#ifdef B3_OPENXR
 +#include <algorithm>
@@ -7536,7 +7581,7 @@ new file mode 100644
 +bool SdlSession::finish(const Frame &frame, Content content, const Record &record, std::string *why) {
 +    if (!session_)
 +        return false;
-+    return session_->finish(
++    const bool ok=session_->finish(
 +        frame, content,
 +        [&](Content mode, const std::array<std::uint32_t, 3> &index) {
 +            std::array<SDL_GPUTexture *, 3> target{};
@@ -7546,6 +7591,8 @@ new file mode 100644
 +            return record && record(mode, target);
 +        },
 +        why);
++    if(ok&&frame.should_render&&has_panel(content))send_menu_feedback(frame);
++    return ok;
 +}
 +bool SdlSession::init_hud_actions() {
 +    auto load = [&](const char *name, auto &fn) {
@@ -7605,13 +7652,19 @@ new file mode 100644
 +        !action("trackpad_force", XR_ACTION_TYPE_FLOAT_INPUT, trackpad_force_) || !action("grip_force", XR_ACTION_TYPE_FLOAT_INPUT, grip_force_))
 +        return false;
 +    if(!action("grip_click",XR_ACTION_TYPE_BOOLEAN_INPUT,grip_click_)||!action("trigger_click",XR_ACTION_TYPE_BOOLEAN_INPUT,trigger_click_)||!action("pad_click",XR_ACTION_TYPE_BOOLEAN_INPUT,pad_click_)||!action("pad_touch",XR_ACTION_TYPE_BOOLEAN_INPUT,pad_touch_))return false;
++    if(load("xrApplyHapticFeedback",apply_menu_haptic_)){
++        if(!action("menu_feedback",XR_ACTION_TYPE_VIBRATION_OUTPUT,menu_haptic_)){menu_haptic_=XR_NULL_HANDLE;apply_menu_haptic_=nullptr;SDL_Log("[b3xr-menu] optional haptic action unavailable; input retained");}
++    }
 +    // Core 1.0 profiles only: no vendor extension dependency, no reserved system button.
 +    const std::array<XrAction,unsigned(controllers::Slot::Count)> actions{hand_pose_,grip_pose_,grip_,grip_force_,trigger_,stick_,anchor_,menu_,stick_click_,trackpad_force_,grip_click_,trigger_click_,pad_click_,pad_touch_};
 +    const auto supported=controllers::negotiate([&](const controllers::Profile& source){
 +        std::vector<XrActionSuggestedBinding> bindings;
 +        for(const auto& binding:source.bindings){auto target=path(binding.path);if(!target){SDL_Log("[b3xr-input] path rejected for %s",source.name);return false;}bindings.push_back({actions[unsigned(binding.slot)],target});}
++        const auto input_count=bindings.size();
++        if(menu_haptic_&&apply_menu_haptic_)for(const char* hand:{"left","right"}){const auto output=path((std::string("/user/hand/")+hand+"/output/haptic").c_str());if(output)bindings.push_back({menu_haptic_,output});}
 +        XrInteractionProfileSuggestedBinding profile{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};profile.interactionProfile=path(source.path);profile.countSuggestedBindings=std::uint32_t(bindings.size());profile.suggestedBindings=bindings.data();
-+        const auto result=profile.interactionProfile?suggest_(instance_,&profile):XR_ERROR_PATH_INVALID;
++        auto result=profile.interactionProfile?suggest_(instance_,&profile):XR_ERROR_PATH_INVALID;
++        if(XR_FAILED(result)&&bindings.size()>input_count){bindings.resize(input_count);profile.countSuggestedBindings=std::uint32_t(bindings.size());profile.suggestedBindings=bindings.data();result=profile.interactionProfile?suggest_(instance_,&profile):XR_ERROR_PATH_INVALID;SDL_Log("[b3xr-menu] retried profile without optional haptic binding; input result=%d",int(result));}
 +        SDL_Log("[b3xr-input] suggested %s: result=%d bindings=%u",source.name,int(result),unsigned(bindings.size()));return XR_SUCCEEDED(result);
 +    });
 +    // A runtime rejecting a different hardware family must not disable Index or gamepad play.
@@ -7713,17 +7766,27 @@ new file mode 100644
 +    }
 +}
 +
++void SdlSession::send_menu_feedback(const Frame& frame){
++    const auto& m=frame.menu_feedback;b3feedback::Context c;c.frame=frame.id;c.epoch=m.epoch;c.now=double(SDL_GetTicksNS())*1e-9;c.focused=frame.focused;c.paused=m.paused;c.menu=m.visible;c.session=session_&&session_->alive();c.bound=hud_actions_ready_&&menu_haptic_&&apply_menu_haptic_;
++    for(unsigned h=0;h<2;h++){const auto& hand=frame.hands[h];c.tracked[h]=hand.active&&hand.grip_tracked&&hand.grip_pose.position_valid&&hand.grip_pose.orientation_valid;}
++    for(int h=0;h<2;h++){const auto& q=m.hands[h];const auto pulse=menu_feedback_gate_.qualify(c,{q.frame,q.epoch,h,q.amplitude,q.duration_ms},m.enabled);if(!pulse.ready)continue;
++        XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};info.action=menu_haptic_;info.subactionPath=hand_paths_[h];XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};vibration.amplitude=pulse.amplitude;vibration.duration=pulse.duration_ns;vibration.frequency=XR_FREQUENCY_UNSPECIFIED;
++        const auto result=apply_menu_haptic_(handle_,&info,reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
++        if(XR_FAILED(result)&&c.now>=menu_feedback_error_after_){menu_feedback_error_after_=c.now+2;SDL_Log("[b3xr-menu] optional haptic pulse failed=%d; no retry, normal input retained",int(result));}
++    }
++}
 +} // namespace b3gfx::xr
 +#endif
 diff --git a/src/b3gfx/xr_sdl.h b/src/b3gfx/xr_sdl.h
 new file mode 100644
 --- /dev/null
 +++ b/src/b3gfx/xr_sdl.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,78 @@
 +#ifndef B3GFX_XR_SDL_H
 +#define B3GFX_XR_SDL_H
 +#ifdef B3_OPENXR
 +#include "b3gfx/xr_session.h"
++#include "b3gfx/xr_menu_feedback.h"
 +#include <SDL3/SDL.h>
 +#include <SDL3/SDL_openxr.h>
 +#include <memory>
@@ -7747,6 +7810,11 @@ new file mode 100644
 +   private:
 +    bool load(std::string* why);
 +    bool init_hud_actions();
++    void send_menu_feedback(const Frame&);
++    XrAction menu_haptic_=XR_NULL_HANDLE;
++    PFN_xrApplyHapticFeedback apply_menu_haptic_=nullptr;
++    b3feedback::Gate menu_feedback_gate_;
++    double menu_feedback_error_after_=0;
 +    void poll_hud_actions(Frame&);
 +    XrActionSet hud_actions_=XR_NULL_HANDLE;
 +    XrAction grip_pose_=XR_NULL_HANDLE,hand_pose_=XR_NULL_HANDLE,grip_=XR_NULL_HANDLE,trigger_=XR_NULL_HANDLE,stick_=XR_NULL_HANDLE,anchor_=XR_NULL_HANDLE,menu_=XR_NULL_HANDLE,stick_click_=XR_NULL_HANDLE,trackpad_force_=XR_NULL_HANDLE,grip_force_=XR_NULL_HANDLE;
@@ -7796,7 +7864,7 @@ diff --git a/src/b3gfx/xr_session.cpp b/src/b3gfx/xr_session.cpp
 new file mode 100644
 --- /dev/null
 +++ b/src/b3gfx/xr_session.cpp
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,320 @@
 +#include "b3gfx/xr_session.h"
 +#ifdef B3_OPENXR
 +#include <cmath>
@@ -8023,8 +8091,9 @@ new file mode 100644
 +        quad.pose.position.x -= distance * (2 * (q.x * q.z + q.w * q.y));
 +        quad.pose.position.z -= distance * (1 - 2 * (q.x * q.x + q.y * q.y));
 +        quad.pose.position.y += race ? current_.panel.height : 0;
-+        const float width = race ? current_.panel.width : 3.0f;
-+        quad.size = {width, width * float(chains_[2].height) / float(chains_[2].width)};
++        if(current_.panel.free_pose)quad.pose=xrpose(current_.panel.local_pose);
++        const float width = (race||current_.panel.free_pose) ? current_.panel.width : 3.0f;
++        quad.size = {width, width * (current_.panel.free_pose?current_.panel.aspect:float(chains_[2].height)/float(chains_[2].width))};
 +        quad.subImage.swapchain = chains_[2].handle;
 +        quad.subImage.imageRect.extent = {int(chains_[2].width), int(chains_[2].height)};
 +        layers[count++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
@@ -8047,7 +8116,7 @@ new file mode 100644
 +    }
 +    if (!current_.should_render) content = Content::kEmpty;
 +    if (content == Content::kEmpty) return end(content, why);
-+    if (has_eyes(content)) {
++    if (has_eyes(content)||(has_panel(content)&&frame.panel.free_pose)) {
 +        if (!frame.panel.valid()) {
 +            end(Content::kEmpty, nullptr);
 +            return error("invalid XR race panel layout", XR_ERROR_VALIDATION_FAILURE, why);
@@ -8179,15 +8248,18 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
  #include "perfbisect.h"           // fifauto: B3_PERF_BISECT
  #include "b3port/trigger_rumble.h"   // issue #16
  #include "b3port/app_icon.h"   // the built-in window icon
-@@ -56,6 +62,7 @@
+@@ -56,6 +62,10 @@
  #include "skiphint.h"
  #include "modoverlay.h"   // sdk2b: the code mods' 2D
  #include "notice.h"   // mac5
 +#include "xr_mod_menu.h"
++#include "menu/lifecycle.h"
++#include "menu/native_panel.h"
++#include "xr_results_panel.h"
  #include "b3report/bug_report.h"   // test builds: F10's bug report
  #include "b3report/sysinfo.h"
  #include "b3report/version.h"
-@@ -201,7 +208,7 @@
+@@ -201,7 +211,7 @@
      // the next segment began: a Crash junction's retry): ready() and frame() use that segment while the shot is drawn
      std::optional<LiveFeed::Seg> shot_seg;
  
@@ -8196,7 +8268,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      // its loading screen, 160..290 ticks before the first race tick in race2 / roadrage1 / gsoff1mp2), so the race draws
      // from its first tick. Before, the route waited for 30 race ticks of camera samples and then loaded (~0.7 s) on this
      // thread: the race's first ~1.2 s showed only the 2D on black. Routes with fewer than 16 units are skipped: the front
-@@ -544,7 +551,7 @@
+@@ -544,7 +554,7 @@
          }
      }
  
@@ -8205,7 +8277,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      // matched): the 2D of the tick at position x of the whole feed (the HUD frame is per tick, not interpolated).
      bool frontend_frame(double x, Frame& f) const {
          if (feed.empty()) return false;
-@@ -949,7 +956,7 @@
+@@ -949,7 +959,7 @@
  using DisplayClock = DisplayClockT<LiveFeed>;
  double pct(std::vector<double> v, double p);   // below
  
@@ -8214,7 +8286,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
  // extrapolated from the last two ticks; when the next tick arrives the pose computed with it differs from the
  // extrapolated one (the chase camera's bob and the cars' contacts are not linear: one tick's miss is 4 mm median, 24 cm
  // p99 in the fri1 recording), and that difference used to show at once as a jump. Now it is kept as a rigid correction per
-@@ -1192,7 +1199,7 @@
+@@ -1192,7 +1202,7 @@
      }
  };
  
@@ -8223,7 +8295,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
  // segment's first tick arrived showed something else (the 2D alone or nothing).
  struct RaceStartLog {
      std::uint64_t seg = ~0ull, t0 = 0, handed = 0;
-@@ -1239,7 +1246,7 @@
+@@ -1239,7 +1249,7 @@
  }
  
  // hdkey: a notice line in the stroke font's letters (A-Z, 0-9, a few marks: glyphdraw.h): a translation's accented
@@ -8232,7 +8304,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
  std::string notice_letters(const std::string& s, bool keep_apostrophes = false) {
      static const char* const kBase[64] = {   // U+00C0 .. U+00FF
          "A", "A", "A", "A", "A", "A", "AE", "C", "E", "E", "E", "E", "I", "I", "I", "I", "D", "N", "O", "O", "O", "O", "O", "x",
-@@ -1498,7 +1505,7 @@
+@@ -1498,7 +1508,7 @@
      std::vector<double> t_build, t_draw, t_frame;   // ms per bench frame: drain + frame + draw list, GPU draw + read-back, whole
      std::vector<double> fe_build, fe_draw, fe_frame;   // menu1: the same for front-end frames
      std::vector<b3gfx::DrawItem> items;
@@ -8241,7 +8313,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      b3gfx::FrameParams sfp;
      std::vector<std::uint8_t> rgba;
      const std::uint64_t start = b3live::now_ns();
-@@ -1625,7 +1632,7 @@
+@@ -1625,7 +1635,7 @@
                      }
              }
          }
@@ -8250,7 +8322,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          // between the game camera's view axis and the moon (View::post_frame's direction) when it is under 35 degrees
          if (static const bool scan = std::getenv("B3_NIGHT_MOONSCAN") != nullptr; scan && ls.ready() && !ls.feed.empty() && ls.view.sky.has_enviro) {
              static std::size_t scanned = 0;
-@@ -1642,7 +1649,7 @@
+@@ -1642,7 +1652,7 @@
                  if (deg < 35.0f) std::printf("[moonscan] poll %u moon %.1f deg off the view axis\n", ls.feed.at(li).poll, double(deg));
              }
          }
@@ -8259,7 +8331,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          // shots: B3_PROMPT_DEVICE) and the key caps
          ls.view.prompt_device = prompt_resolve(pc_page.settings().button_prompts, NativePad::instance().device());
          ls.view.prompt_keys = NativePad::instance().prompt_keys(ls.view.prompt_device);   // remap1: a pad's moved buttons too
-@@ -1788,7 +1795,7 @@
+@@ -1788,7 +1798,7 @@
              const int w = o.size_set ? o.w : 640, h = o.size_set ? o.h : 448;
              b3gfx::FrameParams fp;
              items.clear();
@@ -8268,7 +8340,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
              bool photo_shot = false;   // photo mode: the scene from its free camera at this poll (game time; no 2D)
              int pay_variant = -1, pay_pieces = 0;   // payloads1 (diagnostics)
              float pay_piece0[12] = {};
-@@ -1809,7 +1816,7 @@
+@@ -1809,7 +1819,7 @@
                  }
                  ls.view.frontend_frame(*dev, f, ls.feed.models().heads, ls.feed.models().hud.textures, o.size_set ? float(w) / float(h) : 4.0f / 3.0f, w, h, fp, items);
              } else if (ls.frame(double(idx) + double(alpha), true, f) && f.split) {
@@ -8277,7 +8349,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
                  split_shot = true;
                  const float va = o.size_set ? 2.0f * float(w) / float(h) : 0.0f, ha = o.size_set ? float(w) / float(h) : 4.0f / 3.0f;
                  if (ls.view.show_bloom && o.bloom_warmup > 0) {
-@@ -2024,7 +2031,7 @@
+@@ -2024,7 +2034,7 @@
                  std::printf("[b3live] shot poll %u: draw or write failed\n", poll);
                  continue;
              }
@@ -8286,7 +8358,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
              // of four forms (surface off, relief + sheen, ambient occlusion, all), interleaved so the machine's load drifts
              // equally over them, and prints the median draw + read-back time of each. The picture written above is unchanged.
              if (static const int abn = [] { const char* e = std::getenv("B3_SURFACE_ABTIME"); return e ? std::atoi(e) : 0; }(); abn > 0 && !split_shot) {
-@@ -2050,9 +2057,9 @@
+@@ -2050,9 +2060,9 @@
                  std::printf("[b3live] surface abtime poll %u %dx%d x%d: median ms off %.2f, relief+sheen %.2f (+%.2f), ao %.2f (+%.2f), all %.2f (+%.2f)\n",
                              poll, w, h, abn, med[0], med[1], med[1] - med[0], med[2], med[2] - med[0], med[3], med[3] - med[0]);
              }
@@ -8298,7 +8370,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
              // no pools either), and on as set, interleaved, and prints the median draw + read-back time of each. The
              // picture written above is unchanged.
              if (static const int nbn = [] { const char* e = std::getenv("B3_NIGHT_ABTIME"); return e ? std::atoi(e) : 0; }(); nbn > 0 && fp.night.on && !split_shot) {
-@@ -2077,11 +2084,11 @@
+@@ -2077,11 +2087,11 @@
              std::printf("[b3live] shot poll %u (+%.2f): tick %ld, %s, route %s, %zu draws, %zu vehicles -> %s\n", poll, double(alpha), idx,
                          race ? (split_shot ? "race, split screen" : photo_shot ? "race (photo mode)" : "race") : "front end", ls.view.route.c_str(),
                          items.size(), f.vehicles.size(), path);
@@ -8312,7 +8384,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
                  std::printf("[b3live] shot poll %u: drawn in the rain (%s)\n", poll, f.race_time ? "the race's own choice" : "WEATHER");
              // tunenav1: the F9 overlay as a script left it (live_<poll>_<alpha>_tune.png), and B3TUNE_OVERLAY_SHOTS' views of
              // it (live_<poll>_<alpha>_tune<k>.png), each over this shot's picture; after the shot, which stays without it, and
-@@ -2213,7 +2220,7 @@
+@@ -2213,7 +2223,7 @@
              b3gfx::FrameParams fp;
              items.clear();
              const float ba = float(o.bench_w) / float(o.bench_h);
@@ -8321,7 +8393,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
                  ls.view.split_frame(*dev, f, ls.feed.models().heads, ls.feed.models().hud.textures, false, o.fog, o.specular, o.bench_w, o.bench_h,
                                      2.0f * ba, ba, views, sfp, items);
              } else {
-@@ -2299,8 +2306,8 @@
+@@ -2299,8 +2309,8 @@
      warm_end(*dev, warm_file);   // perf4
      std::fflush(stdout);
      dev.reset();
@@ -8332,7 +8404,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      return shots_written == int(o.shots.size()) && f.verify_differ == 0 ? 0 : 1;
  }
  
-@@ -2375,6 +2382,7 @@
+@@ -2375,6 +2385,7 @@
      // pad's trigger motors (read at the joystick subsystem's start: before SDL_Init; only with the row on)
      if (b3port::apply_trigger_rumble_hints(o.settings && o.settings->rumble_triggers))
          std::printf("[b3pad] TRIGGER RUMBLE: SDL's RawInput controller path (the trigger motors of Xbox pads)\n");
@@ -8340,7 +8412,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      if (!SDL_Init(SDL_INIT_VIDEO)) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
      sl.enter("SDL_CreateWindow");
      // test builds: the native game's title carries the build's version (include/b3report/version.h)
-@@ -2391,17 +2399,19 @@
+@@ -2391,17 +2402,19 @@
      sl.enter("GPU device and swapchain");
      b3gfx::Options opt;
      opt.msaa = o.msaa;
@@ -8361,7 +8433,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
                            !(std::getenv("B3_FIF_AUTO") && std::getenv("B3_FIF_AUTO")[0] == '0');
      if (lat_mode != Latency::kSmooth) opt.frames_in_flight = o.frames_in_flight < 0 ? 1 : o.frames_in_flight;
      // fifauto: Auto's 1 / 2 held by the device (no SDL_SetGPUAllowedFramesInFlight at a change: that one stalls a frame);
-@@ -2409,6 +2419,47 @@
+@@ -2409,6 +2422,52 @@
      opt.frames_soft = fif_auto && !(std::getenv("B3_FIF_SOFT") && std::getenv("B3_FIF_SOFT")[0] == '0');
      std::string err;
      auto dev = b3gfx::Device::create(win, opt, &err);
@@ -8390,6 +8462,11 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +    const std::filesystem::path xr_layout_path=xrprofile::layout_path();
 +    xrmenu::Menu xr_mod_menu;xr_mod_menu.values.camera=xr_camera;xr_mod_menu.values.hud=xr_hud_visible;
 +    const auto xr_settings_dir=xr_layout_path.parent_path();std::string xr_settings_error;
++    const char* xr_spatial_switch=std::getenv("B3_VR_SPATIAL_MENU");bool xr_spatial_enabled=xr_spatial_switch&&std::string(xr_spatial_switch)=="1";
++    std::optional<b3menu::Lifecycle> xr_spatial;b3menu::NativePanel xr_spatial_painter;
++    if(xr_spatial_enabled)try{xr_spatial.emplace(xr_settings_dir);}catch(const std::exception& e){xr_spatial_enabled=false;std::fprintf(stderr,"[b3xr-spatial-menu] disabled: %s\n",e.what());}
++    xr_mod_menu.spatial_available=xr_spatial_enabled;
++
 +    if(!xrmenu::load(xr_settings_dir/"vr-settings.ini",xr_mod_menu.values,xr_settings_error))std::fprintf(stderr,"[b3xr-menu] saved settings retained but not loaded: %s\n",xr_settings_error.c_str());
 +    const auto xr_car_path=xr_settings_dir/"car-camera-profiles.txt";
 +    xrcamera::Profiles xr_car_profiles;std::string xr_car_error,xr_hud_car,xr_hud_race,xr_current_car;
@@ -8409,7 +8486,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      if (!dev) { std::fprintf(stderr, "b3gfx: %s\n", err.c_str()); return 1; }
      b3asset::set_hd_compressed(dev->supports_bc());   // hdgpu: HD replacements stay BC on the GPU
      hd_memory_mode(*dev, o.settings ? &*o.settings : nullptr);   // texpack: HD TEXTURE MEMORY
-@@ -2545,7 +2596,7 @@
+@@ -2545,7 +2604,7 @@
      int w = o.w, h = o.h, frames = 0;
      std::uint64_t title_at = b3live::now_ns(), ended_at = 0;
      std::vector<b3gfx::DrawItem> items;
@@ -8418,7 +8495,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      b3gfx::FrameParams sfp;
      bool shot_pending = false;   // mac5: F12 -- the next frame also drawn offscreen and saved as a PNG (screenshots/)
      // test builds: F10 (the native game) -- a bug report zip (include/b3report/bug_report.h) on the Desktop (else
-@@ -2564,7 +2615,7 @@
+@@ -2564,7 +2623,7 @@
      // the viewer's keys need Ctrl, and closing the window asks the game to end (native_play), the window going once
      // the feed has ended (or after 15 s).
      NativePad& npad = NativePad::instance();
@@ -8427,7 +8504,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      if (o.native_pad) pc_page.controls_start(o.controls_path);   // remap1: the bindings (controls.ini; none: the defaults)
      if (o.native_audio) NativeAudio::instance().open();   // play1: the native game's sound (this thread: SDL's)
      std::uint64_t close_deadline = 0;
-@@ -2582,7 +2633,9 @@
+@@ -2582,7 +2641,9 @@
      GearIndicator gear_indicator;  // gearbox: the manual gearbox's gear (native_play)
      DriverLabels driver_labels;    // options3: DRIVER LABELS (native_play)
      SpeedrunPanel speedrun_panel;   // speedrun1: the speedrun timer
@@ -8438,7 +8515,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
      std::uint64_t notice_ns = 0;
      Notice save_bubble;   // saveflow: the save notices (show_save_bubble), apart from the banner
      std::uint64_t save_bubble_ns = 0;
-@@ -2628,7 +2681,7 @@
+@@ -2628,7 +2689,7 @@
      bool no_frame_told = false;
      while (running) {
          const std::uint64_t top_ns = b3live::now_ns();
@@ -8447,7 +8524,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          const std::uint64_t loop_ns = b3live::now_ns();
          if (o.native_audio) NativeAudio::instance().poll(loop_ns);   // robust2: no device yet / lost: tried again
          SDL_Event e;
-@@ -2666,6 +2719,25 @@
+@@ -2666,6 +2727,25 @@
                      }
                  }
                  else running = false;
@@ -8473,7 +8550,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
              }
              else if (npad.enabled() && photo.handle(e)) {}   // photo mode's keys and mouse (before the game's pad)
              else if (npad.enabled() && !pc_page.active() && CarLookPanel::instance().handle(e)) {}   // reflect2: the CAR LOOK panel
-@@ -2710,6 +2782,11 @@
+@@ -2710,6 +2790,11 @@
                  else if (k == SDLK_RIGHTBRACKET) delay = std::min(30.0, delay + 0.5);
              }
          }
@@ -8485,7 +8562,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          npad.poll_gamepads();   // play1 (off without --native-pad)
          if (const std::uint64_t pe = npad.take_port_pad()) {   // rebind2: the shortcuts' gamepad bindings
              using b3native::input::PortAction;
-@@ -2718,9 +2795,100 @@
+@@ -2718,9 +2803,114 @@
              if (pe >> int(PortAction::Fullscreen) & 1) SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
              if (pe >> int(PortAction::HdTextures) & 1) notice.show(hd_key(*dev, pc_page.settings(), pc_page.ui_language(), "gamepad"), 1.5f);   // hdkey
          }
@@ -8495,19 +8572,21 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +            xr_mod_menu.status="HUD SAVE FAILED - DRAFT KEPT";std::fprintf(stderr,"[b3xr-hud] save failed; draft kept, gameplay anchors remain live\n");return false;
 +        };
 +        if(npad.xr_menu())if(int physical=xrmenu::Menu::physical_page(xr_mod_menu.page);physical>=0){xr_mod_menu.physical_rows=npad.physical_rows(physical);xr_mod_menu.selected=std::clamp(xr_mod_menu.selected,0,int(xr_mod_menu.physical_rows.size())-1);}
-+        const unsigned xr_events=npad.take_xr_events();
++        const auto xr_event_sources=npad.take_xr_event_sources();const unsigned xr_events=xr_event_sources.all;
 +        if(xr_events&xrinput::Close)npad.physical_leave();
 +        if(xr_events&xrinput::CameraChanged){persist_hud(false);xr_mod_menu.values.camera.mode=static_cast<xrcamera::Mode>(npad.xr_camera());xr_edit_frozen=false;std::fprintf(stderr,"[b3xr-camera] Y cycle: native slot=%d -> %s\n",xr_native_slot,xrcamera::name(xr_mod_menu.values.camera.mode));}
 +        if(xr_events&xrinput::Open){xr_race_hud=xr_race_preview.snapshot();xr_mod_menu.page=xrmenu::Page::Home;xr_mod_menu.selected=0;std::fprintf(stderr,"[b3xr-menu] OPEN from paused gamepad Y\n");}
++        const b3gfx::xr::Frame* xr_menu_frame=nullptr;
++        auto dispatch_xr_menu=[&](unsigned xr_events,xrmenu::Action forced=xrmenu::Action::None){
 +        if(xr_editor.editing&&(xr_events&xrinput::Back)){xr_editor.cancel();xr_edit_frozen=false;npad.xr_open_menu();xr_mod_menu.page=xrmenu::Page::Hud;xr_mod_menu.selected=0;xr_mod_menu.status="HUD DRAFT CANCELLED";}
-+        else if(npad.xr_menu()&&(xr_events&255)){
-+            const auto previous=xr_mod_menu.values;const auto previous_page=xr_mod_menu.page;const auto action=xr_mod_menu.input(xr_events&255);
++        else if(npad.xr_menu()&&((xr_events&255)||forced!=xrmenu::Action::None)){
++            const auto previous=xr_mod_menu.values;const auto previous_page=xr_mod_menu.page;const auto action=forced!=xrmenu::Action::None?forced:xr_mod_menu.input(xr_events&255);
 +            npad.physical_transition(xrmenu::Menu::physical_page(previous_page),xrmenu::Menu::physical_page(xr_mod_menu.page));
 +            if(xrmenu::Menu::physical_page(previous_page)>=0&&xrmenu::Menu::physical_page(xr_mod_menu.page)<0)npad.physical_leave();
 +            if(action==xrmenu::Action::PhysicalInput){xr_mod_menu.status=npad.physical_action(xrmenu::Menu::physical_page(xr_mod_menu.page),xr_mod_menu.selected,xr_events&255,photo.game_paused());}
 +            else if(action==xrmenu::Action::Changed){std::string error;
-+                if(previous.hud_scope!=xr_mod_menu.values.hud_scope&&!persist_hud(false)){xr_mod_menu.values=previous;continue;}
-+                if(xr_mod_menu.page==xrmenu::Page::WheelPosition&&xrdrive::WheelPosition::read(previous)!=xrdrive::WheelPosition::read(xr_mod_menu.values)&&!save_wheel()){xr_mod_menu.values=previous;xr_mod_menu.status="WHEEL SAVE FAILED / PREVIOUS KEPT";continue;}
++                if(previous.hud_scope!=xr_mod_menu.values.hud_scope&&!persist_hud(false)){xr_mod_menu.values=previous;return;}
++                if(xr_mod_menu.page==xrmenu::Page::WheelPosition&&xrdrive::WheelPosition::read(previous)!=xrdrive::WheelPosition::read(xr_mod_menu.values)&&!save_wheel()){xr_mod_menu.values=previous;xr_mod_menu.status="WHEEL SAVE FAILED / PREVIOUS KEPT";return;}
 +                if(xrmenu::save(xr_settings_dir,xr_mod_menu.values,error)){
 +                    if(previous_page==xrmenu::Page::Rear&&xr_mod_menu.selected>=1&&xr_mod_menu.selected<=12&&xr_mod_menu.selected!=8)xr_editor.reset_element(xrhud::RearViewId);
 +                    xr_mod_menu.status="SAVED AND APPLIED";npad.xr_camera(int(xr_mod_menu.values.camera.mode));
@@ -8520,6 +8599,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +                    std::fprintf(stderr,"[b3xr-menu] saved page=%s row=%d\n",xrmenu::Menu::title(xr_mod_menu.page),xr_mod_menu.selected);
 +                }else{xr_mod_menu.values=previous;xr_mod_menu.status="SAVE FAILED - PREVIOUS VALUE KEPT";}
 +            }
++            else if(action==xrmenu::Action::SpatialInput){if(xr_spatial&&xr_menu_frame){xr_spatial->adjust(xr_mod_menu.selected,xr_events&255);xr_mod_menu.spatial_rows=xr_spatial->rows();}else xr_mod_menu.status="CURRENT XR MENU FRAME UNAVAILABLE";}
 +            else if(action==xrmenu::Action::SaveWheel){xr_mod_menu.status=save_wheel()?"THIS CAR WHEEL SAVED":"WHEEL SAVE FAILED / FILE PRESERVED";}
 +            else if(action==xrmenu::Action::ResetWheel){auto old=xrdrive::WheelPosition::read(xr_mod_menu.values);xrdrive::PlacementDefaults placement;placement.learn(xr_wheel_profiles,xr_car_profiles);(xr_mod_menu.values.wheel_learned_defaults?placement.estimate(xr_current_car,xr_mod_menu.values.camera.driver):xrdrive::WheelPosition::estimate(xr_mod_menu.values.camera.driver)).apply(xr_mod_menu.values);if(!save_wheel())old.apply(xr_mod_menu.values);else xr_mod_menu.wheel_status="SAVED SEAT ESTIMATE / ALIGN WHILE PAUSED";xr_wheel.reset();}
 +            else if(action==xrmenu::Action::SaveCar){
@@ -8537,11 +8617,20 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +            }
 +            else if(action==xrmenu::Action::Close){npad.physical_leave();if(xr_mod_menu.values.hud_autosave&&xr_editor.draft)persist_hud(false);npad.xr_close_menu();std::fprintf(stderr,"[b3xr-menu] CLOSED; native pause remains\n");}
 +            else if(action==xrmenu::Action::CalibrateWheel){xr_calibration_menu_pending=true;xr_mod_menu.status="CALIBRATING PAUSED WHEEL - RELEASE TRIGGERS";}
-+            else if(action==xrmenu::Action::Recenter){xr_wheel.reset();xr_editor.discontinuity();xr_edit_frozen=false;dev->recenter_xr();xr_mod_menu.status="HEADSET AND MENU RECENTERED";}
++            else if(action==xrmenu::Action::Recenter){if(xr_spatial)xr_spatial->invalidate();xr_wheel.reset();xr_editor.discontinuity();xr_edit_frozen=false;dev->recenter_xr();xr_mod_menu.status="HEADSET AND MENU RECENTERED";}
 +            else if(action==xrmenu::Action::SelectRear||action==xrmenu::Action::SelectRacePanel){
 +                const auto id=action==xrmenu::Action::SelectRear?xrhud::RearViewId:xrhud::RacePanelId;
 +                if(xr_editor.layouts.count({xr_editor.profile,id})){xr_editor.select_id(id);xr_editor.begin_draft();xr_editor.isolate=true;xr_mod_menu.page=xrmenu::Page::HudElements;xr_mod_menu.selected=0;xr_mod_menu.status="POSITION / HEAD-CAR / VISIBILITY / LOCK / DRAG";}
 +                else xr_mod_menu.status=id==xrhud::RearViewId?"ENABLE REAR VIEW IN A RACE FIRST":"OPEN A LOADED RACE SCREEN FIRST";
++            }
++            else if(action==xrmenu::Action::RecoverRear){
++                auto placement=xrhud::identity();placement[0]=xr_mod_menu.values.rear_width_cm/100.f;placement[5]=xr_mod_menu.values.rear_size_cm/100.f;placement[13]=.25f;placement[14]=-1.25f;
++                if(xr_editor.recover_external(xrhud::RearViewId,0,placement)){
++                    xr_mod_menu.values.rear_enabled=1;std::string why;
++                    const bool settings_saved=xrmenu::save(xr_settings_dir,xr_mod_menu.values,why);
++                    const bool layout_saved=settings_saved&&persist_hud(true,true);
++                    xr_mod_menu.status=layout_saved?"MIRROR RECOVERED / HEAD ANCHORED / SAVED":"MIRROR RECOVERY DRAFT / SAVE FAILED - KEEP MENU OPEN";
++                }else xr_mod_menu.status="MIRROR CONTEXT UNAVAILABLE / RESUME RACE THEN PAUSE";
 +            }
 +            else if(action==xrmenu::Action::ResetRacePanel){xr_editor.reset_element(xrhud::RacePanelId);xr_mod_menu.status="THIS SCREEN RESET / OTHER HUD KEPT";}
 +            else if(action==xrmenu::Action::BrowseHud){
@@ -8580,6 +8669,8 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +        }
 +        xr_camera=xr_mod_menu.values.camera;xr_hud_visible=xr_mod_menu.values.hud;
 +        if(npad.xr_menu()&&(xr_events&255))if(int physical=xrmenu::Menu::physical_page(xr_mod_menu.page);physical>=0)xr_mod_menu.physical_rows=npad.physical_rows(physical);
++        };
++        if(!xr_spatial_enabled)dispatch_xr_menu(xr_events);
          for (const std::uint32_t p : npad.take_hd_presses())   // hdkey: a script's key (native_play --keys)
              notice.show(hd_key(*dev, pc_page.settings(), pc_page.ui_language(), "script, poll " + std::to_string(p)), 1.5f);
 -        // mac5 (remaster-features §3): the prompts follow the device in use (or BUTTON PROMPTS' choice)
@@ -8587,7 +8678,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          ls.view.prompt_device = prompt_resolve(prompts_setting, npad.device());
          ls.view.prompt_keys = npad.prompt_keys(ls.view.prompt_device);   // the keyboard's caps; remap1: a pad's moved buttons
          pc_page.set_prompts(ls.view.prompt_device, ls.view.prompt_keys);
-@@ -2756,6 +2924,7 @@
+@@ -2756,6 +2946,7 @@
          }
          if (loop_stage == 0) sl.enter("first scene update");
          { B3PERF_SCOPE(kSceneUpdate); ls.update(*dev); }
@@ -8595,7 +8686,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          scene_epoch().fetch_add(1, std::memory_order_release);   // loadlag1: a pass with the feed drained (fastforward.h)
          ls.probe_traffic();   // traffic-popin (B3_TRAFFIC_PROBE=1)
          ls.ghosts();   // ghost1
-@@ -2780,7 +2949,7 @@
+@@ -2780,7 +2971,7 @@
              npad.set_trigger_game(1, tg[1]);
          }
          if (loop_stage == 0) sl.enter("first frame draw");
@@ -8604,13 +8695,14 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          b3perf::Scope drawlist_scope(b3perf::kDrawList);   // perf3: to the draw_frame call below
          if (ls.feed.state() == LiveFeed::State::kEnded) {
              // nofallback1: a game that stopped on a missing function keeps its window (the message, F10) until it is closed
-@@ -2807,10 +2976,58 @@
+@@ -2807,10 +2998,67 @@
              running = false;
          }
          if (close_deadline) { SDL_Delay(5); continue; }   // hidden: only the feed until the session ends
 -        b3gfx::FrameParams fp;
 +        b3gfx::xr::Frame xr_frame;
-+        bool xr_begun=false,xr_stereo=false;
++        bool xr_begun=false,xr_stereo=false,xr_result_screen=false;Camera xr_results_camera;bool near_car_results=false;
++        b3menu::Tick xr_spatial_tick;bool xr_spatial_frame=false;
 +        xr_mod_menu.driver_status="STEREO COCKPIT INACTIVE";
 +        stereo::PreparedFrame xr_prepared;
 +        std::vector<b3gfx::Device::ViewPass> xr_views;
@@ -8626,7 +8718,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +                xr_begun=true;
 +                now=b3live::now_ns();
 +                if(!xr_frame.should_render) {
-+                    npad.xr_controllers({});xr_wheel.release();
++                    if(xr_spatial)xr_spatial->suspend();npad.xr_controllers({});xr_wheel.release();
 +                    const b3gfx::FrameParams empty{};
 +                    if(!dev->end_xr(xr_frame,{},empty,{},&err)) {
 +                        xr_problem=err;xr_on=false;dev->detach_xr();
@@ -8639,6 +8731,14 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +        bool xr_wheel_offered=false;
 +        bool xr_wheel_calibration_pressed=false;
 +        npad.xr_controllers(xrinput::sample_controllers(xr_frame.hands,xr_begun&&xr_mod_menu.values.wheel_drive,xr_frame.focused,xr_mod_menu.values.index_bindings));
++        if(xr_spatial_enabled){
++            if(xr_begun&&npad.xr_menu()&&photo.game_paused()&&!xr_editor.editing){
++                xr_spatial_tick=xr_spatial->frame(xr_frame,xr_mod_menu,true,photo.game_paused(),double(now)*1e-9,xr_event_sources.native,xr_event_sources.index);
++                xr_spatial_frame=xr_spatial_tick.valid;xr_menu_frame=&xr_frame;
++                if(xr_spatial_frame){const auto& routed=xr_spatial_tick.routed;if(routed.row>=0&&routed.row<int(xr_mod_menu.rows().size()))xr_mod_menu.selected=routed.row;dispatch_xr_menu(routed.events,routed.close?xrmenu::Action::Close:xrmenu::Action::None);}
++                xr_menu_frame=nullptr;
++            }else{if(xr_spatial)xr_spatial->suspend();dispatch_xr_menu(xr_events);}
++        }
 +        static std::array<int,7> index_mapping_report{};std::array<int,7> mapping{};for(int i=0;i<6;i++)mapping[i]=xr_mod_menu.values.index_bindings.action[i];mapping[6]=xr_mod_menu.values.wheel_drive;
 +        if(mapping!=index_mapping_report){index_mapping_report=mapping;std::fprintf(stderr,"[b3xr-input] enabled=%d bindings LA/LB/RA/RB/LS/RS=%d/%d/%d/%d/%d/%d; calibration uses only BOTH TRACKPADS; R1 Boost/Impact Time, R2 Crashbreaker\n",mapping[6],mapping[0],mapping[1],mapping[2],mapping[3],mapping[4],mapping[5]);}
 +        if(o.xr_spatial_hud&&xr_begun){
@@ -8665,7 +8765,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          const bool photo_on = npad.enabled() && photo.active();
          if (photo_on != photo_was) {   // photo mode: the mouse looks around (relative mode) while it is on
              SDL_SetWindowRelativeMouseMode(win, photo_on);
-@@ -2818,12 +3035,29 @@
+@@ -2818,12 +3066,29 @@
          }
          const float photo_dt = photo_ns ? float(double(now - photo_ns) * 1e-9) : 0.0f;
          photo_ns = now;
@@ -8696,23 +8796,35 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
              }
              // stutter: the shown game time against the wall clock (race frames; a fast load's frames start it afresh), and
              // each new tick's latch stamp interval. motionend: not once the session has ended (the window shows its last
-@@ -2840,7 +3074,188 @@
+@@ -2832,6 +3097,10 @@
+             if (drawn && !clock.ff_hold && ls.feed.state() != LiveFeed::State::kEnded) mstats.frame(now, x, clock.rate);
+             else mstats.reset_run();
+             if (!ls.feed.empty()) mstats.ticks(ls.feed);
++            if(drawn&&xr_mod_menu.values.results_mode==1&&!ls.feed.empty()&&xrresults::active(ls.feed.at(std::min<std::size_t>(f.tick,ls.feed.last())),false,false,photo_on)){
++                const Vehicle* result_player=nullptr;for(const auto& car:f.vehicles)if(car.player==0){result_player=&car;break;}
++                near_car_results=xrresults::near_car_camera(f.cam,result_player,xr_camera,o.xr_units_per_metre,xr_results_camera);
++            }
+             Camera pcam;
+             if (photo_on && drawn) photo.set_mirror(f.mirror);   // gameopts (MIRROR MODE): its horizontal input reversed
+             if (photo_on && drawn && !f.split && f.cam.valid) photo.advance(photo_dt, f.cam);
+@@ -2840,7 +3109,202 @@
                  photo.dof(pcam, ls.player_car(f), fp.view_proj, fp.dof);   // photo2: the depth of field (off unless turned on)
                  photo.motion(pcam, f.vehicles, fp.motion);   // photoblur: the motion blur (off unless turned on)
                  photo_drawn = true;
 -            } else if (drawn && f.split) {   // gsoff1 (§29): the 2-player split screen, two views
 +            } else if (drawn && xr_begun && !f.split && !f.mirror && !pc_page.active() && (!photo.game_paused() || npad.xr_menu() || (o.xr_spatial_hud && xr_editor.editing)) &&
 +                       !photo_on && !f.fe_car &&
-+                       (xrpresentation::driving(f.cam,f.blur.crashed) || !xr_cinematic_refused.count({dev->resource_epoch(),f.cam.mode})) &&
-+                       xrpresentation::candidate(f.cam,f.blur.crashed,(xr_mod_menu.values.stereo_replays!=0||xrinput::immersive_crash(xr_mod_menu.values.immersive_crash!=0,xr_game_context,photo.game_paused())),xr_scene_request) &&
++                       (near_car_results||((xrpresentation::driving(f.cam,f.blur.crashed) || !xr_cinematic_refused.count({dev->resource_epoch(),f.cam.mode})) &&
++                       xrpresentation::candidate(f.cam,f.blur.crashed,(xr_mod_menu.values.stereo_replays!=0||xrinput::immersive_crash(xr_mod_menu.values.immersive_crash!=0,xr_game_context,photo.game_paused())),xr_scene_request))) &&
 +                       !ls.view.night_on(f) && !ls.view.rain_on(f)) {
 +                const auto request=xr_scene_request;
-+                xr_cinematic=!xrpresentation::driving(f.cam,f.blur.crashed);
++                xr_cinematic=!near_car_results&&!xrpresentation::driving(f.cam,f.blur.crashed);
 +                Frame xr_scene=f;xr_scene.xr_navigation_mask=xr_mod_menu.values.navigation.mask();const Vehicle*player=nullptr;for(const auto&v:f.vehicles)if(v.player==0){player=&v;break;}
 +                auto mount_settings=xr_camera;if(f.cam.mode==4||xr_cinematic)mount_settings.mode=xrcamera::Mode::Native;
 +                const bool immersive_crash=xrinput::immersive_crash(xr_mod_menu.values.immersive_crash!=0,xr_game_context,photo.game_paused());
-+                if(immersive_crash){mount_settings.mode=xrcamera::Mode::Driver;mount_settings.horizon_lock=!xr_mod_menu.values.crash_roll;}
-+                bool mounted=xrcamera::mount(f.cam,player,mount_settings,o.xr_units_per_metre,xr_scene.cam);
++                if(immersive_crash&&!near_car_results){mount_settings.mode=xrcamera::Mode::Driver;mount_settings.horizon_lock=!xr_mod_menu.values.crash_roll;}
++                if(near_car_results)mount_settings.mode=xrcamera::Mode::Driver;
++                bool mounted=near_car_results?(xr_scene.cam=xr_results_camera,true):xrcamera::mount(f.cam,player,mount_settings,o.xr_units_per_metre,xr_scene.cam);
 +                if(!mounted){static bool warned=false;if(!warned){std::fprintf(stderr,"[b3xr-camera] no valid car mount; retaining tracked native view without detaching XR\n");warned=true;}mount_settings.mode=xrcamera::Mode::Native;mounted=xrcamera::mount(f.cam,nullptr,mount_settings,o.xr_units_per_metre,xr_scene.cam);}
 +                xr_scene.xr_hide_player=!mount_settings.show_car;
 +                xr_scene.xr_hide_windows=(mount_settings.mode==xrcamera::Mode::Driver && xr_mod_menu.values.hide_windows!=0);
@@ -8736,11 +8848,12 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +                for(int k=0;k<4;++k)tc.origin[k]=xr_frame.origin.orientation[k];
 +                xr_mod_menu.driver_status=xr_stereo?ls.view.xr_driver_status:"STEREO COCKPIT INACTIVE";
 +                if(xr_stereo) {
++                    xr_result_screen=!ls.feed.empty()&&xrresults::active(ls.feed.at(std::min<std::size_t>(f.tick,ls.feed.last())),npad.xr_menu(),xr_editor.editing,photo_drawn);
 +                    static std::string driver_report;
 +                    const std::string current=std::to_string(xr_scene.cam.mode)+":"+std::to_string(xr_mod_menu.values.hide_driver)+":"+xr_mod_menu.driver_status;
 +                    if(current!=driver_report){driver_report=current;std::fprintf(stderr,"[b3xr-driver] setting=%s; %s\n",xr_mod_menu.values.hide_driver?"ON":"OFF",xr_mod_menu.driver_status.c_str());}
 +                    // Both world lists are already transferred; navigation/HUD edits remain local to each eye.
-+                    if(xrpresentation::rear_available(xr_mod_menu.values.rear_enabled!=0,xr_cinematic,player)){
++                    if(!xr_result_screen&&xrpresentation::rear_available(xr_mod_menu.values.rear_enabled!=0,xr_cinematic,player)){
 +                        auto rear_mount=xr_camera;rear_mount.mode=xrcamera::Mode::Driver;
 +                        Camera rear_anchor_camera;stereo::Rig rear_panel_rig;
 +                        const bool rear_anchor_valid=xrcamera::mount(f.cam,player,rear_mount,o.xr_units_per_metre,rear_anchor_camera)&&stereo::make_rig(xr_scene.cam,request,rear_panel_rig);
@@ -8788,10 +8901,15 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +                            }
 +                        }
 +                        if((xr_editor.editing||npad.xr_menu())&&!xr_race_hud)xr_race_hud=xr_race_preview.snapshot();
-+                        if(xr_game_context.race_panel&&f.hud)xr_race_hud=f.hud;
++                        if(!xr_result_screen&&xr_game_context.race_panel&&f.hud)xr_race_hud=f.hud;
 +                        const bool race_screen=xr_mod_menu.values.race_panels&&xr_game_context.race_panel;
 +                        const auto source=!race_screen&&(xr_editor.editing||npad.xr_menu())&&xr_race_hud?xr_race_hud:f.hud;
-+                        if(source && (navigation.labels || (o.xr_spatial_hud && (xr_hud_visible || xr_editor.editing || xr_mod_menu.values.wheel_enabled || xr_mod_menu.values.rear_enabled || race_screen)))){
++                        if(xr_result_screen){
++                            // Keep the whole results page/Continue prompt on the headset panel.
++                            // No saved widget placement, visibility or car anchor is applied here.
++                            if(f.hud&&(xr_clip_source!=f.hud||xr_clip_bars)){xr_clip_source=f.hud;xr_clip_bars=false;xr_clipped_hud=xrhud::clipped(*f.hud,false);}
++                            ls.view.hud_list(*dev,f.hud?xr_clipped_hud:f.hud,ls.feed.models().hud.textures,float(w)/float(std::max(1,h)),items,h,w,nullptr);
++                        }else if(source && (navigation.labels || (o.xr_spatial_hud && (xr_hud_visible || xr_editor.editing || xr_mod_menu.values.wheel_enabled || xr_mod_menu.values.rear_enabled || race_screen)))){
 +                            if(source!=xr_clip_source||xr_clip_bars!=(race_screen&&xr_mod_menu.values.race_hide_bars)){xr_clip_bars=race_screen&&xr_mod_menu.values.race_hide_bars;xr_clipped_hud=xrhud::clipped(*source,xr_clip_bars);xr_clip_source=source;}
 +                            bool wide=ls.view.hud_wide;ls.view.hud_wide=false;
 +                            const float away0=ls.view.orbit_away[0],away1=ls.view.orbit_away[1];
@@ -8815,12 +8933,19 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +                            else {xr_edit_frozen=false;xr_edit_anchors=anchors;}
 +                            xr_editor.tool=xr_mod_menu.values.hud_tool;xr_editor.drag_percent=xr_mod_menu.values.hud_drag;xr_editor.position_step_cm=xr_mod_menu.values.hud_step;xr_editor.rotation_step=xr_mod_menu.values.hud_rotation_step;
 +                            xr_editor.collect(tagged,ls.view.hud_item_draw,items,anchors,xr_editor.preview||xr_editor.editing);
-+                            if(xr_frame.rear_enabled)xr_editor.external(xrhud::RearViewId,"REAR VIEW MIRROR",xr_frame.rear_model,anchors,xrpresentation::rear_camera_panel(xr_mod_menu.values.rear_anchor,xr_scene.cam.mode)?0:1);
++                            bool rear_registered=false;
++                            if(xr_frame.rear_enabled)rear_registered=xr_editor.external(xrhud::RearViewId,"REAR VIEW MIRROR",xr_frame.rear_model,anchors,xrpresentation::rear_camera_panel(xr_mod_menu.values.rear_anchor,xr_scene.cam.mode)?0:1);
 +                            std::array<xrhud::M,2> poses{};
 +                            for(int hand=0;hand<2;++hand)if(xr_frame.hands[hand].active){auto hand_request=request;hand_request.head=xr_frame.hands[hand].pose;stereo::Rig hand_rig;if(stereo::make_rig(xr_scene.cam,hand_request,hand_rig))poses[hand]=xrhud::anchor(hand_rig.centre.m);else xr_frame.hands[hand].active=false;}
 +                            for(auto&pose:poses)for(int col=0;col<3;++col)for(int row=0;row<3;++row)pose[col*4+row]*=request.units_per_metre;
 +                            xr_editor.update(xr_frame.hands,poses,anchors,float(photo_dt));
-+                            if(xr_frame.rear_enabled){xrhud::M placed;if(xr_editor.external_model(xrhud::RearViewId,anchors,placed))xr_frame.rear_model=placed;else xr_frame.rear_enabled=false;}
++                            if(xr_frame.rear_enabled){
++                                xrhud::M placed;
++                                if(rear_registered&&xr_editor.external_model(xrhud::RearViewId,anchors,placed)){xr_frame.rear_model=placed;xr_mod_menu.rear_status="READY / SAVED OR EDITABLE PLACEMENT";}
++                                else if(!rear_registered){xr_mod_menu.rear_status="DEFAULT PLACEMENT / EDITOR UNAVAILABLE - USE RECOVER";} // keep enabled base mirror
++                                else {xr_frame.rear_enabled=false;xr_mod_menu.rear_status="HIDDEN / ISOLATED IN HUD EDITOR - USE RECOVER";}
++                                static std::string placement_report;if(placement_report!=xr_mod_menu.rear_status){placement_report=xr_mod_menu.rear_status;std::fprintf(stderr,"[b3xr-rear-placement] %s; world-space validation separate from saved local bounds\n",placement_report.c_str());}
++                            }
 +
 +                            if(xr_mod_menu.values.hud_autosave&&xr_editor.dirty&&!xr_editor.dragging())persist_hud(false);
 +                            if(!xr_editor.element()&&(xr_mod_menu.page==xrmenu::Page::HudElements||xr_mod_menu.page==xrmenu::Page::HudTools||xr_mod_menu.page==xrmenu::Page::HudCatalog))xr_editor.select_element(0);
@@ -8875,7 +9000,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +                            std::to_string(label_draws[0])+":"+std::to_string(label_draws[1]);
 +                        if(state!=navigation_report && (navigation_camera!=xr_scene.cam.mode || now-navigation_last_ns>=1000000000ull)){navigation_report=state;navigation_last_ns=now;navigation_camera=xr_scene.cam.mode;std::fprintf(stderr,"[b3xr-navigation] camera=%d mask=%u cockpit_over_obstructions=%d pickup_size=%d label_size=%d submitted world L/R=%u/%u light_batches=%u/%u label_draws=%u/%u; captured finish=%zu pickups=%zu; visibility still requires owner headset check\n",xr_scene.cam.mode,navigation.mask(),navigation.cockpit_assist,navigation.pickup_percent,navigation.label_percent,nav_draws[0],nav_draws[1],light_draws[0],light_draws[1],label_draws[0],label_draws[1],f.crash.finish.size(),f.crash.pickups.size());}
 +                    }
-+                    if(!o.xr_spatial_hud)ls.view.hud_list(*dev,f.hud,ls.feed.models().hud.textures,float(w)/float(std::max(1,h)),items,h,w,nullptr);
++                    if(!o.xr_spatial_hud&&!xr_result_screen)ls.view.hud_list(*dev,f.hud,ls.feed.models().hud.textures,float(w)/float(std::max(1,h)),items,h,w,nullptr);
 +                } else {
 +                    if(xr_cinematic){xr_cinematic_refused.insert({dev->resource_epoch(),f.cam.mode});std::fprintf(stderr,"[b3xr-presentation] native camera=%d refused: %s; panel fallback next frame, XR retained\n",f.cam.mode,err.c_str());xr_problem.clear();}
 +                    else{xr_problem=err;std::fprintf(stderr,"[b3xr] stereo preparation failed: %s; detaching after an empty XR frame\n",err.c_str());}
@@ -8886,7 +9011,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
                  const float a = float(w) / float(h > 0 ? h : 1);
                  ls.view.split_frame(*dev, f, ls.feed.models().heads, ls.feed.models().hud.textures, game_cull, fog, specular, w, h, 2.0f * a, a,
                                      views, sfp, items);
-@@ -2864,9 +3279,13 @@
+@@ -2864,9 +3328,13 @@
          if (npad.enabled()) photo.set_scene(drawn && !f.split && f.cam.valid && !pc_page.active());   // photo mode: a race picture
          GarageCam::instance().set_blocked(pc_page.active() || photo.active());   // garagecam1: the stick is the page's / photo mode's then
          OrbitCam::instance().set_blocked(pc_page.active() || photo.active());    // orbitcam1
@@ -8901,7 +9026,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
              // clock is at (the same delay as a race)
              double x = display_x(clock, ls.feed, o, delay, now);
              if (const long hold = ls.hold_before_race(); hold >= 0) x = std::min(x, double(hold));   // loadlag1
-@@ -3013,6 +3432,11 @@
+@@ -3013,6 +3481,11 @@
                  const char* docs = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
                  in.out_dir = b3port::report_folder({desk ? std::filesystem::path(desk) : std::filesystem::path(),
                                                      docs ? std::filesystem::path(docs) : std::filesystem::path(), in.pref});
@@ -8913,7 +9038,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
                  in.system_info = b3port::system_info(gpu_desc, false);
                  in.origin = "the game (F10)";
                  std::printf("[b3live] F10: a bug report into %s\n", in.out_dir.string().c_str());
-@@ -3127,8 +3551,40 @@
+@@ -3127,8 +3600,63 @@
              if (all || s == b3replay::PerfBisect::kSunCorona) { fp.sun_sprites.clear(); fp.sun_occlusion = false; }
              if (all || s == b3replay::PerfBisect::kPostGame) fp.post_game = true;
          }
@@ -8932,7 +9057,10 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +            if(npad.xr_menu()||xr_editor.editing){
 +                items.clear();const auto lines=xr_editor.editing?std::vector<std::string>{std::string("HUD / ")+xrhud::Editor::tool_name(xr_editor.tool)+" / "+xr_editor.element_name(xr_editor.selected),"TRIGGER DRAG / LEFT A TOOL / RIGHT A SAVE / B BACK","AUTO-SAVE ON RELEASE IF ENABLED / B DISCARDS ONLY UNSAVED DRAG"}:xr_mod_menu.lines();if(lines!=xr_mod_lines){xr_mod_notice.show(lines,1e6f);xr_mod_lines=lines;}
 +                fp=b3gfx::FrameParams{};b3gfx::mat4_identity(fp.view_proj);fp.clear[0]=fp.clear[1]=fp.clear[2]=.015f;fp.clear[3]=0;
-+                xr_mod_notice.draw_list(*dev,960,720,0,items);
++                if(npad.xr_menu()&&xr_spatial_enabled&&xr_spatial_frame){
++                    auto model=xr_spatial->model(xr_mod_menu);auto pointers=xr_spatial_tick.pointer.pointers;if(model.layout.identity()!=xr_spatial_tick.layout)pointers={};
++                    xr_spatial_painter.draw_list(*dev,model,pointers,items);
++                }else xr_mod_notice.draw_list(*dev,960,720,0,items);
 +            }else xr_mod_lines.clear();
 +            if(xr_calibration_menu_pending){xr_calibration_menu_pending=false;xr_mod_menu.status="ENTER A RACE / CHECK WHEEL ENABLE BEFORE CALIBRATING";}
 +            if(!xr_wheel_offered){npad.xr_steering(0,false);if(xr_game_context.drive&&xr_frame.focused&&!photo.game_paused()&&!npad.xr_menu()&&!xr_editor.editing){std::array<bool,2> tracked{},grips{};for(int hand=0;hand<2;hand++){const auto& h=xr_frame.hands[hand];tracked[hand]=h.active&&h.grip_tracked;auto g=xrdrive::grip_signal(h,xr_mod_menu.values.wheel_grip_sensor);grips[hand]=g.value>=(g.force?xr_mod_menu.values.wheel_force_release:xr_mod_menu.values.wheel_grip_release)/100.f;}xr_wheel.suspend(tracked,grips);}else xr_wheel.release();}
@@ -8942,6 +9070,26 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
 +            xr_frame.panel.visible=npad.xr_menu() || xr_editor.editing || (xr_hud_visible && !(o.xr_spatial_hud && xr_stereo));
 +            xr_frame.mirror_desktop=xr_mod_menu.values.mirror||npad.xr_menu();xr_frame.mirror_panel=npad.xr_menu()||xr_editor.editing;
 +            if(npad.xr_menu()){xr_frame.panel.x=0;xr_frame.panel.height=xr_mod_menu.values.panel_height_cm/100.f;xr_frame.panel.distance=xr_mod_menu.values.panel_distance_cm/100.f;xr_frame.panel.width=xr_mod_menu.values.panel_width_cm/100.f;}
++            if(xr_spatial_enabled&&xr_spatial_frame&&npad.xr_menu()&&!xr_editor.editing){b3menu::placement(xr_spatial->panel(),xr_frame.panel);xr_spatial->apply_feedback(xr_frame,xr_spatial_tick,true);if(xr_spatial->model(xr_mod_menu).layout.identity()!=xr_spatial_tick.layout)xr_frame.menu_feedback={};}
++            if((drawn||frontend)&&!ls.feed.empty())xr_result_screen=xrresults::active(ls.feed.at(std::min<std::size_t>(f.tick,ls.feed.last())),npad.xr_menu(),xr_editor.editing,photo_drawn);
++            if(xr_result_screen){
++                bool car_presented=false;
++                if(near_car_results&&xr_stereo&&xr_views.size()==2){
++                    std::array<xrhud::M,2> views;for(unsigned eye=0;eye<2;++eye)std::copy_n(xr_views[eye].fp.view_proj,16,views[eye].begin());
++                    std::array<std::vector<b3gfx::DrawItem>,2> projected;
++                    if(xrresults::car_panel(xr_results_camera,xr_scene_request.units_per_metre,xr_mod_menu.values.results_width_cm/100.f,float(h)/float(std::max(1,w)),xr_mod_menu.values.results_distance_cm/100.f,views,items,projected)){
++                        for(unsigned eye=0;eye<2;++eye)xr_views[eye].items.insert(xr_views[eye].items.end(),projected[eye].begin(),projected[eye].end());items.clear();xr_frame.panel.visible=false;car_presented=true;
++                    }
++                }
++                bool tracked=false;
++                if(!car_presented){tracked=xrresults::place(xr_frame.head,float(h)/float(std::max(1,w)),xr_mod_menu.values.results_distance_cm/100.f,xr_frame.panel);xr_frame.panel.width=xr_mod_menu.values.results_width_cm/100.f;}
++                if(xr_stereo){fp=b3gfx::FrameParams{};b3gfx::mat4_identity(fp.view_proj);fp.clear[3]=0;}
++                static int result_anchor=-1;const auto& result_tick=ls.feed.at(std::min<std::size_t>(f.tick,ls.feed.last()));const int state=(car_presented?2:tracked?1:0)+4*result_tick.score.finish+32*xr_mod_menu.values.results_mode;
++                if(state!=result_anchor){result_anchor=state;
++                    std::fprintf(stderr,"[b3xr-results-state] score_valid=%d state=%d finish=%d replay=%u; displayed_tick=%llu\n",int(result_tick.score.valid),result_tick.score.state,result_tick.score.finish,unsigned(result_tick.replay),static_cast<unsigned long long>(f.tick));
++                    std::fprintf(stderr,"[b3xr-results] requested=%s effective=%s; distance_cm=%d width_cm=%d; saved gameplay HUD unchanged\n",xr_mod_menu.values.results_mode?"car + near-car seat":"headset",car_presented?"car anchored / camera mounted before culling":tracked?"headset":"recenter fallback (tracking invalid)",xr_mod_menu.values.results_distance_cm,xr_mod_menu.values.results_width_cm);
++                }
++            }
 +            static std::string presentation_report;
 +            const std::string presentation=std::string(xr_stereo?(xr_cinematic?"stereo-native-cinematic":"stereo-driving"):"panel")+":"+std::to_string(f.cam.mode);
 +            if(presentation!=presentation_report){presentation_report=presentation;std::fprintf(stderr,"[b3xr-presentation] %s; cinematic_toggle=%d; unsupported/new camera fallback preserves session\n",presentation.c_str(),xr_mod_menu.values.stereo_replays);}
@@ -8956,7 +9104,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
          if (shown) {
              window_away().store(false, std::memory_order_relaxed);   // scenewait
              if (no_frame_n > 0) std::printf("[b3live] frames shown again (after %llu not shown)\n", static_cast<unsigned long long>(no_frame_n));
-@@ -3195,7 +3651,7 @@
+@@ -3195,7 +3723,7 @@
          }
          // slowcpu (game_behind.h): while the game is behind real time, no faster than the game (else the player's limit)
          const double limit_fps = behind_limit(max_fps, game_behind().load(std::memory_order_relaxed));
@@ -8965,7 +9113,7 @@ diff --git a/src/b3replay/live.cpp b/src/b3replay/live.cpp
              // 1.1: on a fixed schedule (each frame's deadline one period after the last one's), so the average is the
              // limit exactly; a frame that ran late starts a new schedule instead of rushing to catch up. With vsync at a
              // refresh the limit does not go above, vsync alone paces the frames: a second clock at the same rate beats
-@@ -3287,8 +3743,8 @@
+@@ -3287,8 +3815,8 @@
      npad.release_pads();   // pad1: the DualSense's triggers free, the gyro sensors off
      warm_end(*dev, warm_file);   // perf4
      dev.reset();
@@ -9082,6 +9230,490 @@ diff --git a/src/b3replay/main.cpp b/src/b3replay/main.cpp
          if (!a.live_out.empty()) return b3replay::run_live_offscreen(o);
          const int rc = b3replay::run_live_window(o);
          // mac5: the window's run ended cleanly (a crash or a killed hang never gets here): safe mode's count cleared.
+diff --git a/src/b3replay/menu/burnout_menu_adapter.h b/src/b3replay/menu/burnout_menu_adapter.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/burnout_menu_adapter.h
+@@ -0,0 +1,25 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "spatial_menu.h"
++#include "b3gfx/xr_frame.h"
++#include "xr_mod_menu.h"
++namespace b3menu {
++namespace xrmenu=b3replay::xrmenu;namespace xrinput=b3replay::xrinput;
++inline Pose pose(const b3gfx::xr::Pose& p){return {{p.position[0],p.position[1],p.position[2]},{p.orientation[0],p.orientation[1],p.orientation[2],p.orientation[3]}};}
++inline Input input(const b3gfx::xr::Frame& f,bool visible,bool paused,double now,std::uint64_t origin_epoch,const xrmenu::Menu& menu){
++ Input out;out.now=now;out.epoch=origin_epoch;out.visible=visible;out.paused=paused;out.focused=f.focused&&f.head.position_valid&&f.head.orientation_valid;out.head=pose(f.head).position;
++ out.layout.page=std::uint64_t(unsigned(menu.page))+1;out.layout.rows=int(menu.rows().size());out.layout.first=std::clamp(menu.selected-5,0,std::max(0,out.layout.rows-12));
++ for(int i=0;i<2;i++){const auto& h=f.hands[i];auto& d=out.hands[i];d.aim=pose(h.pose);d.grip_pose=pose(h.grip_pose);d.tracked=h.active&&h.grip_tracked&&h.pose.position_valid&&h.pose.orientation_valid&&h.grip_pose.position_valid&&h.grip_pose.orientation_valid;d.trigger=h.select;d.grip=h.grip;d.confirm=h.anchor;d.back=h.menu;d.stick_x=h.stick_x;d.stick_y=h.stick_y;}return out;
++}
++// Caller must execute the returned action through the existing single live.cpp
++// dispatcher (including save failures and physical-page transitions). Never call
++// both native Index event dispatch and this path for the same physical press.
++inline unsigned event(const Output& o){switch(o.action){case Action::Choose:return xrinput::Confirm;case Action::Decrease:return xrinput::Left;case Action::Increase:return xrinput::Right;case Action::Back:return xrinput::Back;default:return 0;}}
++inline xrmenu::Action dispatch_for_CPU_test(xrmenu::Menu& menu,const Output& out){if(out.action==Action::Close)return xrmenu::Action::Close;if(out.row>=0&&out.row<int(menu.rows().size()))menu.selected=out.row;return menu.input(event(out));}
++inline bool placement(const Panel& p,b3gfx::xr::PanelLayout& out){
++ if(!p.valid())return false;b3gfx::xr::PanelLayout next=out;next.free_pose=true;next.width=float(p.width);next.aspect=float(p.aspect);
++ const auto& t=p.pose;next.local_pose.position[0]=float(t.position.x);next.local_pose.position[1]=float(t.position.y);next.local_pose.position[2]=float(t.position.z);
++ next.local_pose.orientation[0]=float(t.orientation.x);next.local_pose.orientation[1]=float(t.orientation.y);next.local_pose.orientation[2]=float(t.orientation.z);next.local_pose.orientation[3]=float(t.orientation.w);
++ if(!next.valid())return false;out=next;return true;
++}
++} // namespace b3menu
+diff --git a/src/b3replay/menu/event_sources.h b/src/b3replay/menu/event_sources.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/event_sources.h
+@@ -0,0 +1,7 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++namespace b3menu {
++struct EventSources {unsigned all=0,native=0,index=0;};
++inline EventSources classify(unsigned events,unsigned native_raw,unsigned index_raw){// Existing route translates an in-menu Y press into Back. Preserve its source.
++ constexpr unsigned Y=64u,Back=32u;native_raw|=(native_raw&Y)?Back:0u;index_raw|=(index_raw&Y)?Back:0u;const auto tracked=(events&255u)&index_raw&~native_raw;return {events,(events&255u)&~tracked,tracked};}
++} // namespace b3menu
+diff --git a/src/b3replay/menu/feedback_gate.h b/src/b3replay/menu/feedback_gate.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/feedback_gate.h
+@@ -0,0 +1,25 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <array>
++#include <cmath>
++#include <cstdint>
++namespace b3feedback {
++struct Context {std::uint64_t frame=0,epoch=0;double now=0;bool focused=false,paused=false,menu=false,session=false,bound=false;std::array<bool,2> tracked{};};
++struct Request {std::uint64_t frame=0,epoch=0;int hand=-1;double amplitude=0,duration_ms=0;};
++struct Pulse {bool ready=false;int hand=-1;float amplitude=0;std::int64_t duration_ns=0;};
++class Gate {
++ std::array<std::uint64_t,2> sent_{};std::array<double,2> after_{},strength_{};std::uint64_t epoch_=0;double last_=-1;
++public:
++ Pulse qualify(const Context& c,const Request& r,bool enabled){
++  if(!std::isfinite(c.now)||c.now<0)return {};
++  if(c.now<last_){last_=c.now;return {};}
++  if(epoch_!=c.epoch){sent_={};after_={};strength_={};epoch_=c.epoch;}last_=c.now;
++  if(!enabled||!c.frame||!c.epoch||!c.focused||!c.paused||!c.menu||!c.session||!c.bound||r.frame!=c.frame||r.epoch!=c.epoch||r.hand<0||r.hand>1||!c.tracked[r.hand]||!std::isfinite(r.amplitude)||r.amplitude<=0||r.amplitude>1||!std::isfinite(r.duration_ms)||r.duration_ms<5||r.duration_ms>80)return {};
++  const unsigned h=r.hand;if(c.frame<=sent_[h]||(c.now<after_[h]&&r.amplitude<=strength_[h]))return {};
++  sent_[h]=c.frame;after_[h]=c.now+.08;strength_[h]=r.amplitude;
++  return {true,r.hand,float(r.amplitude),std::int64_t(std::llround(r.duration_ms*1000000.))};
++ }
++};
++// Returned intents are for XR controller vibration only. This module never
++// loads OpenXR, issues a pulse, retries failures or invokes wheel force feedback.
++} // namespace b3feedback
+diff --git a/src/b3replay/menu/head_relative.h b/src/b3replay/menu/head_relative.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/head_relative.h
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "panel_store.h"
++namespace b3menu {
++inline bool yaw_reference(const Pose& head,Pose& out){if(!head.valid())return false;const auto& q=head.orientation;const double yaw=std::atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.y*q.y+q.x*q.x));out={head.position,{0,std::sin(yaw*.5),0,std::cos(yaw*.5)}};return true;}
++inline bool restore_local(const SavedPanel& saved,const Pose& head,Panel& out){Pose ref;if(!saved.valid()||!yaw_reference(head,ref))return false;auto next=saved.panel;next.pose=compose(ref,saved.panel.pose);if(!next.valid())return false;out=next;return true;}
++inline bool capture_relative(const Panel& local,const Pose& head,const Options& options,SavedPanel& out){Pose ref;if(!local.valid()||!yaw_reference(head,ref))return false;SavedPanel next{local,options};next.panel.pose=compose(inverse(ref),local.pose);if(!next.valid())return false;out=next;return true;}
++} // namespace b3menu
+diff --git a/src/b3replay/menu/input_route.h b/src/b3replay/menu/input_route.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/input_route.h
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "burnout_menu_adapter.h"
++namespace b3menu {
++enum class Source {None,Native,Index,Pointer};
++struct Routed {unsigned events=0;int row=-1;Source source=Source::None;bool close=false,cancel_drag=false;};
++struct RouteInput {bool visible=false,paused=false,focused=false,dragging=false;std::uint64_t frame=0,pointer_frame=0,epoch=0,pointer_epoch=0;unsigned native_events=0,index_events=0;Output pointer;};
++class InputRoute {
++ bool drain_index_=true,had_context_=false;std::uint64_t epoch_=0,dispatched_=0;Source selected_=Source::None;double last_u_=0,last_v_=0;int pointer_hand_=-1;
++ Routed emit(std::uint64_t frame,Routed out){if(out.events||out.close)dispatched_=frame;return out;}
++public:
++ Routed choose(const RouteInput& in){
++  const bool context=in.visible&&in.paused&&in.focused&&in.frame&&in.epoch;
++  if(!context||!had_context_||epoch_!=in.epoch){drain_index_=true;had_context_=context;epoch_=in.epoch;dispatched_=0;selected_=Source::None;return {};}
++  if(dispatched_==in.frame)return {};
++  if(in.index_events==0)drain_index_=false;
++  // Native gamepad/physical-wheel edges always remain available. Their native
++  // context gates are unchanged. No tracked-controller edge reaches two paths.
++  if(in.native_events){if(in.pointer_frame==in.frame&&in.pointer_epoch==in.epoch&&in.pointer.hand>=0&&in.pointer.hand<2){pointer_hand_=in.pointer.hand;last_u_=in.pointer.pointers[pointer_hand_].u;last_v_=in.pointer.pointers[pointer_hand_].v;}selected_=Source::Native;return emit(in.frame,{in.native_events,-1,Source::Native,false,in.dragging&&(in.native_events&xrinput::Back)!=0});}
++  if(in.dragging)return {};
++  const auto& p=in.pointer;const bool current=in.pointer_frame==in.frame&&in.pointer_epoch==in.epoch;
++  if(current){
++   if(p.released){drain_index_=true;return {};}
++   bool moved=false;if(p.hand>=0&&p.hand<2){const auto& point=p.pointers[p.hand];moved=pointer_hand_!=p.hand||std::abs(point.u-last_u_)>.01||std::abs(point.v-last_v_)>.01;if(moved){pointer_hand_=p.hand;last_u_=point.u;last_v_=point.v;}}
++   if(p.action!=Action::None||moved)selected_=Source::Pointer;
++   if(p.action==Action::Close)return emit(in.frame,{0,-1,Source::Pointer,true,false});
++   if(p.action!=Action::None&&p.action!=Action::Reset){drain_index_=true;unsigned e=event(p);if(p.action==Action::Increase)e=xrinput::Confirm;return emit(in.frame,{e,p.row,Source::Pointer,false,false});}
++  }
++  if(!drain_index_&&in.index_events){selected_=Source::Index;return emit(in.frame,{in.index_events,-1,Source::Index,false,false});}
++  // Hover may select a row only after deliberate pointer motion or activation;
++  // a resting controller must not undo gamepad/stick selection every frame.
++  if(current&&selected_==Source::Pointer&&p.hover>=0)return {0,p.hover,Source::Pointer,false,false};
++  return {};
++ }
++};
++struct DispatchResult {xrmenu::Action action=xrmenu::Action::None;xrmenu::Page before=xrmenu::Page::Home,after=xrmenu::Page::Home;bool cancel_drag=false;};
++inline DispatchResult dispatch(xrmenu::Menu& menu,const Routed& routed){
++ DispatchResult r;r.before=menu.page;r.cancel_drag=routed.cancel_drag;
++ if(routed.cancel_drag){r.after=menu.page;return r;}
++ if(routed.close)r.action=xrmenu::Action::Close;else{if(routed.row>=0&&routed.row<int(menu.rows().size()))menu.selected=routed.row;if(routed.events)r.action=menu.input(routed.events);}
++ r.after=menu.page;return r;
++}
++} // namespace b3menu
+diff --git a/src/b3replay/menu/lifecycle.h b/src/b3replay/menu/lifecycle.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/lifecycle.h
+@@ -0,0 +1,65 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "input_route.h"
++#include "head_relative.h"
++#include "raster.h"
++#include <optional>
++namespace b3menu {
++struct Tick {Routed routed;Output pointer;bool valid=false;std::uint64_t epoch=0,layout=0;};
++class Lifecycle {
++ PanelStore store_;SavedPanel saved_;std::optional<SavedPanel> draft_;std::optional<std::string> known_;
++ Panel panel_;Options options_;Interaction interaction_;InputRoute route_;Pose head_;std::array<float,7> origin_{};
++ bool active_=false,origin_valid_=false,writable_=true;std::uint64_t epoch_=0,last_frame_=0;
++ std::string status_="PLACEMENT LOADS ON OPEN";
++ static std::array<float,7> origin(const b3gfx::xr::Frame& f){std::array<float,7> out{};for(int i=0;i<4;i++)out[i]=f.origin.orientation[i];for(int i=0;i<3;i++)out[i+4]=f.origin.position[i];return out;}
++ bool load(bool discard){
++  if(draft_&&!discard){status_="UNSAVED LAYOUT DRAFT RETAINED";return true;}
++  SavedPanel next;auto known=known_;std::string error;
++  if(!store_.load(next,known,error)){writable_=false;status_="LOAD FAILED / FILE PRESERVED: "+error;return false;}
++  saved_=next;known_=known;draft_.reset();writable_=true;status_="SAVED MENU PLACEMENT LOADED";return true;
++ }
++ bool save(){SavedPanel next;if(!capture_relative(panel_,head_,options_,next)){status_="SAVE REFUSED / CHECK MENU DISTANCE";return false;}draft_=next;
++  if(!writable_){status_="READ-ONLY SCHEMA / DRAFT RETAINED; RELOAD TO RETRY";return false;}
++  std::string why;if(!store_.save(next,known_,why)){status_="SAVE FAILED / DRAFT RETAINED: "+why;return false;}
++  saved_=next;draft_.reset();status_="MENU PLACEMENT AND OPTIONS SAVED";return true;
++ }
++ bool restore(){const auto& record=draft_?*draft_:saved_;options_=record.options;return restore_local(record,head_,panel_);}
++public:
++ explicit Lifecycle(const std::filesystem::path& root):store_(root){}
++ void suspend(){interaction_.cancel_drag(panel_);interaction_=Interaction{};route_=InputRoute{};active_=false;}
++ void invalidate(){suspend();origin_valid_=false;}
++ const Panel& panel()const{return panel_;}const Options& options()const{return options_;}const std::string& status()const{return status_;}bool dirty()const{return draft_.has_value();}
++ Tick frame(const b3gfx::xr::Frame& f,xrmenu::Menu& menu,bool visible,bool paused,double now,unsigned native_events,unsigned index_events){
++  Tick out;const bool good=visible&&paused&&f.focused&&f.should_render&&f.id&&std::isfinite(now)&&now>=0&&f.origin.position_valid&&f.origin.orientation_valid&&pose(f.origin).valid()&&f.head.position_valid&&f.head.orientation_valid&&pose(f.head).valid();
++  if(!good){suspend();return out;}const auto stamp=origin(f);if(last_frame_==f.id&&active_&&stamp==origin_)return out;
++  const bool discontinuity=!origin_valid_||stamp!=origin_||f.id<last_frame_;last_frame_=f.id;head_=pose(f.head);
++  if(discontinuity){suspend();origin_=stamp;origin_valid_=true;}
++  if(!active_){load(false);if(!restore()){status_="MENU POSE UNAVAILABLE";return out;}active_=true;++epoch_;}
++  menu.spatial_rows=rows();auto input_frame=input(f,true,true,now,epoch_,menu);out.layout=input_frame.layout.identity();out.pointer=interaction_.update(input_frame,panel_,options_);
++  RouteInput route;route.visible=route.paused=route.focused=true;route.frame=route.pointer_frame=f.id;route.epoch=route.pointer_epoch=epoch_;route.native_events=native_events;route.index_events=index_events;route.dragging=interaction_.dragging();route.pointer=out.pointer;
++  out.routed=route_.choose(route);if(out.routed.cancel_drag){interaction_.cancel_drag(panel_);out.routed.events=0;out.routed.row=-1;out.pointer.feedback={};}
++  if(out.pointer.save)save();if(out.routed.source==Source::Native)out.pointer.feedback={};out.epoch=epoch_;out.valid=true;return out;
++ }
++ std::vector<std::string> rows()const{
++  const auto on=[](bool v){return v?"ON":"OFF";};return {"SAVE CURRENT PLACEMENT","RELOAD SAVED PLACEMENT","RESET PLACEMENT AND SAVE",std::string("LASER: ")+on(options_.laser),std::string("HAPTIC FEEDBACK: ")+on(options_.haptics),std::string("HOVER FEEDBACK: ")+on(options_.hover_haptics),std::string("GRAB / MOVE: ")+on(options_.grabbing),std::string("PLACEMENT LOCKED: ")+on(panel_.locked),"WIDTH: "+std::to_string(int(std::lround(panel_.width*100)))+" CM","DISTANCE: "+std::to_string(int(std::lround(length(panel_.pose.position-head_.position)*100)))+" CM","HAPTIC GAIN: "+std::to_string(int(std::lround(options_.haptic_gain*100)))+"%","PULSE: "+std::to_string(int(std::lround(options_.duration_ms)))+" MS",status_,"BACK"};
++ }
++ bool adjust(int row,unsigned events){
++  if(!active_){status_="OPEN THE FOCUSED XR MENU FIRST";return false;}const bool confirm=(events&xrinput::Confirm)!=0,reset=(events&xrinput::Reset)!=0;const int d=events&xrinput::Left?-1:1;
++  if(row==0)return confirm&&save();
++  if(row==1){if(!confirm)return false;interaction_.cancel_drag(panel_);if(!load(true))return false;return restore();}
++  if(row==2){if(!confirm)return false;interaction_.cancel_drag(panel_);SavedPanel defaults;defaults.options=options_;if(!restore_local(defaults,head_,panel_))return false;return save();}
++  if(row<3||row>11||!(events&(xrinput::Left|xrinput::Right|xrinput::Confirm|xrinput::Reset)))return false;
++  interaction_.cancel_drag(panel_);
++  if(row==3)options_.laser=reset?true:!options_.laser;if(row==4)options_.haptics=reset?true:!options_.haptics;if(row==5)options_.hover_haptics=reset?true:!options_.hover_haptics;if(row==6)options_.grabbing=reset?true:!options_.grabbing;if(row==7)panel_.locked=reset?false:!panel_.locked;
++  if(row==8)panel_.width=reset?1.4:std::clamp(panel_.width+d*.05,.5,2.5);
++  if(row==9){auto v=panel_.pose.position-head_.position;const double n=length(v);if(n>.01)panel_.pose.position=head_.position+v*((reset?1.8:std::clamp(n+d*.05,.4,4.))/n);}
++  if(row==10)options_.haptic_gain=reset?1:std::clamp(options_.haptic_gain+d*.1,0.,2.);if(row==11)options_.duration_ms=reset?25:std::clamp(options_.duration_ms+d*5,5.,80.);
++  return save();
++ }
++ PaintModel model(const xrmenu::Menu& menu)const{PaintModel out;out.rows=menu.rows();out.layout.rows=int(out.rows.size());out.layout.page=std::uint64_t(unsigned(menu.page))+1;out.layout.first=std::clamp(menu.selected-5,0,std::max(0,out.layout.rows-12));out.selected=menu.selected;out.title=std::string("BURNOUT VR / ")+xrmenu::Menu::title(menu.page);out.status=status_+" / "+menu.status;return out;}
++ void apply_feedback(b3gfx::xr::Frame& frame,const Tick& tick,bool still_open)const{
++  frame.menu_feedback={};if(!tick.valid||!still_open||!active_)return;auto& out=frame.menu_feedback;out.enabled=options_.haptics;out.visible=out.paused=true;out.epoch=tick.epoch;
++  for(int i=0;i<2;i++){out.hands[i].frame=frame.id;out.hands[i].epoch=tick.epoch;out.hands[i].amplitude=float(tick.pointer.feedback[i].amplitude);out.hands[i].duration_ms=float(tick.pointer.feedback[i].duration_ms);}
++ }
++};
++} // namespace b3menu
+diff --git a/src/b3replay/menu/native_panel.h b/src/b3replay/menu/native_panel.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/native_panel.h
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "raster.h"
++#include "spatial_menu.h"
++#include "b3gfx/b3gfx.h"
++#include <cstring>
++namespace b3menu {
++// Draw-list adapter only; tests never instantiate a real Device.
++class NativePanel {
++ Raster raster_;b3gfx::TextureId texture_=b3gfx::kNone;b3gfx::BufferId vertices_=b3gfx::kNone,indices_=b3gfx::kNone,pointer_vertices_=b3gfx::kNone,pointer_indices_=b3gfx::kNone;
++ struct Cursor{bool visible=false,pressed=false;int x=0,y=0;bool operator==(const Cursor&)const=default;};
++ std::array<Cursor,2> cursors_{};std::vector<b3gfx::Vertex> pointer_vs_;std::vector<std::uint32_t> pointer_is_;
++ b3gfx::ResourceEpoch epoch_;int width_=0,height_=0;std::uint64_t uploaded_=0;
++ static b3gfx::DrawItem item(int w,int h){b3gfx::DrawItem it;it.overlay=true;it.shading=b3gfx::Shading::kTrack;it.gs_alpha=0x44;it.overlay_blend=true;it.point_sample=true;const float model[16]={2.f/w,0,0,0,0,-2.f/h,0,0,0,0,1,0,-1,1,.5f,1};std::memcpy(it.model,model,sizeof(model));return it;}
++ static void rectangle(std::vector<b3gfx::Vertex>& vs,std::vector<std::uint32_t>& is,float x,float y,float w,float h,std::uint32_t rgba){const auto base=std::uint32_t(vs.size());const float xx[4]={x,x+w,x+w,x},yy[4]={y,y,y+h,y+h};for(int i=0;i<4;i++){b3gfx::Vertex v{};v.pos[0]=xx[i];v.pos[1]=yy[i];v.uv[0]=(i==1||i==2)?1.f:0.f;v.uv[1]=i>=2?1.f:0.f;v.rgba=rgba;vs.push_back(v);}for(auto i:{0u,1u,2u,0u,2u,3u})is.push_back(base+i);}
++public:
++ void draw_list(b3gfx::Device& device,const PaintModel& model,const std::array<Pointer,2>& pointers,std::vector<b3gfx::DrawItem>& out){
++  if(!Raster::valid(model))return;
++  const bool reset=epoch_.changed(device);if(reset){texture_=vertices_=indices_=pointer_vertices_=pointer_indices_=b3gfx::kNone;uploaded_=0;width_=height_=0;}
++  raster_.update(model);if(raster_.pixels().empty())return;const int w=raster_.width(),h=raster_.height();
++  if(texture_==b3gfx::kNone||uploaded_!=raster_.revision()){device.update_texture(texture_,w,h,raster_.pixels().data());uploaded_=raster_.revision();}
++  if(texture_==b3gfx::kNone)return;
++  if(width_!=w||height_!=h||vertices_==b3gfx::kNone||indices_==b3gfx::kNone){std::vector<b3gfx::Vertex> vs;std::vector<std::uint32_t> is;rectangle(vs,is,0,0,float(w),float(h),64u|(64u<<8)|(64u<<16)|(128u<<24));device.update_vertex_buffer(vertices_,vs.data(),vs.size());device.update_index_buffer(indices_,is.data(),is.size());width_=w;height_=h;}
++  if(vertices_==b3gfx::kNone||indices_==b3gfx::kNone)return;
++  auto panel=item(w,h);panel.textured=true;panel.texture=texture_;panel.vertices=vertices_;panel.indices=indices_;panel.index_count=6;out.push_back(panel);
++  if(vertices_==b3gfx::kNone||indices_==b3gfx::kNone)return;
++  std::array<Cursor,2> next{};for(unsigned k=0;k<2;k++){const auto& pointer=pointers[k];if(pointer.visible&&pointer.hit&&std::isfinite(pointer.u)&&std::isfinite(pointer.v)&&pointer.u>=0&&pointer.u<=1&&pointer.v>=0&&pointer.v<=1)next[k]={true,pointer.pressed,int(std::lround(pointer.u*w)),int(std::lround(pointer.v*h))};}
++  const bool changed=next!=cursors_||pointer_vertices_==b3gfx::kNone||pointer_indices_==b3gfx::kNone;
++  if(changed){cursors_=next;pointer_vs_.clear();pointer_is_.clear();pointer_vs_.reserve(16);pointer_is_.reserve(24);for(const auto& cursor:next)if(cursor.visible){const unsigned r=cursor.pressed?64:32,g=cursor.pressed?48:112,b=128;const auto rgba=r|(g<<8)|(b<<16)|(128u<<24);rectangle(pointer_vs_,pointer_is_,float(cursor.x)-6,float(cursor.y)-1,12,2,rgba);rectangle(pointer_vs_,pointer_is_,float(cursor.x)-1,float(cursor.y)-6,2,12,rgba);}if(!pointer_is_.empty()){device.update_vertex_buffer(pointer_vertices_,pointer_vs_.data(),pointer_vs_.size());device.update_index_buffer(pointer_indices_,pointer_is_.data(),pointer_is_.size());}}
++  if(!pointer_is_.empty()&&pointer_vertices_!=b3gfx::kNone&&pointer_indices_!=b3gfx::kNone){auto cursor=item(w,h);cursor.textured=false;cursor.vertices=pointer_vertices_;cursor.indices=pointer_indices_;cursor.index_count=std::uint32_t(pointer_is_.size());out.push_back(cursor);}
++
++ }
++};
++} // namespace b3menu
+diff --git a/src/b3replay/menu/panel_layout.h b/src/b3replay/menu/panel_layout.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/panel_layout.h
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include <algorithm>
++#include <cstdint>
++#include <string>
++#include <vector>
++namespace b3menu {
++enum class Part {None,Body,Title,Corner,Close,Reset};
++struct Target {Part part=Part::None;int row=-1,corner=-1;};
++struct Rect {double x0=0,y0=0,x1=0,y1=0;bool contains(double u,double v)const{return u>=x0&&u<x1&&v>=y0&&v<y1;}};
++struct Widget {Rect bounds;Target target;std::string label;bool selected=false;};
++struct Layout {
++ int rows=0,first=0,visible=12;std::uint64_t page=0;
++ int count()const{return std::max(0,std::min(visible,rows-first));}
++ int row(double v)const{const auto n=count();if(n<=0||v<.18||v>=.88)return -1;int r=first+int((v-.18)/(.70/n));return r>=0&&r<rows?r:-1;}
++ std::uint64_t identity()const{return (page*1099511628211ull)^std::uint64_t(unsigned(rows))*16777619ull^std::uint64_t(unsigned(first))*65537ull^std::uint64_t(unsigned(visible));}
++ // Paint order: last region wins. Ray hit iteration allocates no containers.
++ template<class Visitor> void regions(Visitor&& visit)const {
++  visit(Rect{0,0,1,1},Target{Part::Body,-1,-1});visit(Rect{0,0,.76,.12},Target{Part::Title,-1,-1});visit(Rect{.76,0,.88,.12},Target{Part::Reset,-1,-1});visit(Rect{.88,0,1,.12},Target{Part::Close,-1,-1});
++  const auto n=count();for(int i=0;i<n;i++)visit(Rect{0,.18+.70*i/n,1,.18+.70*(i+1)/n},Target{Part::Body,first+i,-1});
++  for(int corner=0;corner<4;corner++){const double x=corner&1?.945:0,y=corner&2?.945:0;visit(Rect{x,y,x+.055,y+.055},Target{Part::Corner,-1,corner});}
++ }
++ std::vector<Widget> widgets(const std::vector<std::string>& labels={},int selected=-1)const {
++  std::vector<Widget> out;out.reserve(8+count());regions([&](Rect r,Target t){std::string label;
++   if(t.row>=0&&t.row<int(labels.size()))label=labels[t.row];else if(t.part==Part::Title)label="GRIP TO MOVE";else if(t.part==Part::Reset)label="RESET";else if(t.part==Part::Close)label="CLOSE";else if(t.part==Part::Corner)label="GRIP TO SCALE";
++   out.push_back({r,t,std::move(label),t.row>=0&&t.row==selected});});return out;
++ }
++ Target target(double u,double v)const {if(u<0||u>1||v<0||v>1)return {};u=std::min(u,1.-1e-12);v=std::min(v,1.-1e-12);Target hit;regions([&](Rect r,Target t){if(r.contains(u,v))hit=t;});return hit;}
++
++};
++} // namespace b3menu
+diff --git a/src/b3replay/menu/panel_store.h b/src/b3replay/menu/panel_store.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/panel_store.h
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "spatial_menu.h"
++#include <filesystem>
++#include <fstream>
++#include <iomanip>
++#include <sstream>
++#include <locale>
++#include <optional>
++#include <chrono>
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++namespace b3menu {
++// Pose persisted relative to the recentered head/yaw, not a previous room origin.
++struct SavedPanel {Panel panel;Options options;bool valid()const{return panel.valid()&&options.valid()&&length(panel.pose.position)>=.4&&length(panel.pose.position)<=4;}};
++inline std::string encode(const SavedPanel& v){
++ if(!v.valid())throw std::runtime_error("Invalid menu panel");const auto& p=v.panel;const auto& q=p.pose.orientation;const auto& x=p.pose.position;const auto& o=v.options;
++ std::ostringstream s;s.imbue(std::locale::classic());s<<std::setprecision(17)<<"B3VR-MENU-PANEL 1\n"<<x.x<<' '<<x.y<<' '<<x.z<<' '<<q.x<<' '<<q.y<<' '<<q.z<<' '<<q.w<<' '<<p.width<<' '<<p.aspect<<' '<<p.locked<<' '<<o.laser<<' '<<o.haptics<<' '<<o.hover_haptics<<' '<<o.grabbing<<' '<<o.haptic_gain<<' '<<o.duration_ms<<'\n';return s.str();
++}
++inline bool decode(const std::string& bytes,SavedPanel& out){
++ if(bytes.size()>16384)return false;SavedPanel n;std::istringstream s(bytes);s.imbue(std::locale::classic());std::string magic;int version=0,lock=0,laser=0,haptics=0,hover=0,grab=0;auto& p=n.panel;auto& q=p.pose.orientation;auto& x=p.pose.position;auto& o=n.options;
++ if(!(s>>magic>>version)||magic!="B3VR-MENU-PANEL"||version!=1)return false;
++ if(!(s>>x.x>>x.y>>x.z>>q.x>>q.y>>q.z>>q.w>>p.width>>p.aspect>>lock>>laser>>haptics>>hover>>grab>>o.haptic_gain>>o.duration_ms))return false;
++ for(int b:{lock,laser,haptics,hover,grab})if(b!=0&&b!=1)return false;
++ s>>std::ws;if(!s.eof())return false;p.locked=lock;o.laser=laser;o.haptics=haptics;o.hover_haptics=hover;o.grabbing=grab;
++ if(!n.valid())return false;out=n;return true;
++}
++class PanelStore {
++ std::filesystem::path root_,file_;
++ static std::string read(const std::filesystem::path& p){if(std::filesystem::file_size(p)>16384)throw std::runtime_error("Menu settings exceed limit");std::ifstream f(p,std::ios::binary);if(!f)throw std::runtime_error("Menu settings unreadable");return {std::istreambuf_iterator<char>(f),{}};}
++ static bool matches(const std::filesystem::path& p,const std::optional<std::string>& known){return std::filesystem::exists(p)==known.has_value()&&(!known||read(p)==*known);}
++public:
++ explicit PanelStore(std::filesystem::path root):root_(std::move(root)),file_(root_/"menu-panel-layout.txt"){if(!root_.is_absolute())throw std::runtime_error("Absolute profile folder required");}
++ bool load(SavedPanel& value,std::optional<std::string>& known,std::string& error)const{
++  try{error.clear();if(!std::filesystem::exists(file_)){known.reset();return true;}auto bytes=read(file_);SavedPanel next;if(!decode(bytes,next))throw std::runtime_error("Unknown or invalid menu settings preserved");value=next;known=std::move(bytes);return true;}catch(const std::exception& e){error=e.what();return false;}
++ }
++ bool save(const SavedPanel& value,std::optional<std::string>& known,std::string& error){
++  try{error.clear();const auto bytes=encode(value);std::filesystem::create_directories(root_);
++   struct Lock{HANDLE h;~Lock(){if(h!=INVALID_HANDLE_VALUE)CloseHandle(h);}} lock{CreateFileW((root_/L".menu-panel.lock").c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr)};
++   if(lock.h==INVALID_HANDLE_VALUE)throw std::runtime_error("Menu profile is busy");
++   if(!matches(file_,known))throw std::runtime_error("Menu settings changed externally; reload first");
++   if(known){SavedPanel old;if(!decode(*known,old))throw std::runtime_error("Existing schema preserved");}
++   const auto stamp=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());auto pending=file_;pending+=".pending-"+stamp;
++   {std::ofstream f(pending,std::ios::binary);f<<bytes;f.close();if(!f||read(pending)!=bytes)throw std::runtime_error("Pending menu write verification failed");}
++   if(known){auto backup=file_;backup+=".backup-"+stamp;std::filesystem::copy_file(file_,backup);if(read(backup)!=*known)throw std::runtime_error("Menu backup verification failed");}
++   if(!matches(file_,known))throw std::runtime_error("Menu settings changed during save");
++   if(!MoveFileExW(pending.c_str(),file_.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("Menu replacement failed");
++   if(read(file_)!=bytes)throw std::runtime_error("Menu replacement verification failed");known=bytes;return true;
++  }catch(const std::exception& e){error=e.what();return false;}
++ }
++};
++} // namespace b3menu
+diff --git a/src/b3replay/menu/raster.h b/src/b3replay/menu/raster.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/raster.h
+@@ -0,0 +1,41 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "panel_layout.h"
++#include "glyphdraw.h"
++#include <array>
++#include <cmath>
++#include <cstdint>
++#include <string>
++#include <vector>
++namespace b3menu {
++struct PaintModel {Layout layout;std::vector<std::string> rows;std::string title,status;int selected=-1;int width=960,height=720;};
++struct TileKey {std::string text;bool selected=false;bool operator==(const TileKey&)const=default;};
++class Raster {
++ int width_=0,height_=0;std::uint64_t layout_=0,revision_=0;std::vector<TileKey> keys_;std::vector<std::uint8_t> rgba_;
++ unsigned painted_=0;PaintModel previous_;bool previous_valid_=false;
++ static std::string clean(std::string s){if(s.size()>160)s.resize(160);for(char& c:s)if(static_cast<unsigned char>(c)<32||static_cast<unsigned char>(c)>126)c='?';return s;}
++ void tile(Rect r,const std::string& text,bool selected,bool heading=false){
++  using namespace b3replay::glyph;const int x0=int(std::lround(r.x0*width_)),x1=int(std::lround(r.x1*width_)),y0=int(std::lround(r.y0*height_)),y1=int(std::lround(r.y1*height_));if(x1<=x0||y1<=y0)return;
++  Canvas c(x1-x0,y1-y0);const float background[4]={selected?.08f:.025f,selected?.24f:.04f,selected?.34f:.065f,1};c.box(c.w*.5f,c.h*.5f,c.w*.5f,c.h*.5f,0,background);
++  const float ink[4]={.78f,.93f,1,1};const auto safe=clean(text);float cap=std::min(heading?20.f:17.f,float(c.h)*.43f);float stroke=1.35f;
++  while(cap>5&&text_width(safe,cap,stroke)>c.w-24)cap-=.5f;
++  std::vector<Line> lines;b3replay::glyph::text(safe,12,std::max(1.f,(c.h-cap)*.5f),cap,stroke,lines);c.strokes(lines,stroke,ink);c.store(rgba_.data(),width_,x0,y0);++painted_;
++ }
++public:
++ static bool valid(const PaintModel& m){return m.width>=320&&m.width<=1280&&m.height>=240&&m.height<=960&&m.layout.rows>=0&&m.layout.rows==int(m.rows.size())&&m.layout.visible>0&&m.layout.visible<=24&&m.layout.first>=0&&m.layout.first<=m.layout.rows;}
++ bool update(const PaintModel& m){
++  painted_=0;if(!valid(m))return false;
++  if(previous_valid_&&previous_.width==m.width&&previous_.height==m.height&&previous_.layout.identity()==m.layout.identity()&&previous_.rows==m.rows&&previous_.title==m.title&&previous_.status==m.status&&previous_.selected==m.selected)return false;
++  const bool rebuild=width_!=m.width||height_!=m.height||layout_!=m.layout.identity();
++  if(rebuild){width_=m.width;height_=m.height;layout_=m.layout.identity();rgba_.assign(std::size_t(width_)*height_*4,0);keys_.clear();b3replay::glyph::Canvas back(width_,height_);const float bg[4]={.025f,.04f,.065f,1};back.box(width_*.5f,height_*.5f,width_*.5f,height_*.5f,0,bg);const float edge[4]={.35f,.75f,1,1};for(int k=0;k<4;k++){const float x=float(k&1?.973:.027)*width_,y=float(k&2?.973:.027)*height_;back.box_outline(x,y,width_*.022f,height_*.022f,3,2,edge);}back.store(rgba_.data(),width_,0,0);}
++  struct Cell {Rect r;TileKey key;bool heading=false;};std::vector<Cell> cells;cells.reserve(5+m.layout.count());
++  cells.push_back({{.055,.055,.76,.12},{m.title,false},true});cells.push_back({{.76,.055,.88,.12},{"RESET",false}});cells.push_back({{.88,.055,.945,.12},{"X",false}});
++  for(const auto& w:m.layout.widgets(m.rows,m.selected))if(w.target.row>=0)cells.push_back({w.bounds,{w.label,w.selected}});
++  cells.push_back({{.055,.885,.945,.915},{"GRIP MOVE / CORNERS SCALE / A-TRIGGER SELECT / B BACK",false}});cells.push_back({{.055,.915,.945,.945},{m.status,false}});
++  bool changed=rebuild;if(keys_.size()!=cells.size())keys_.assign(cells.size(),{});
++  for(std::size_t i=0;i<cells.size();i++){const auto& c=cells[i];if(rebuild||keys_[i]!=c.key){tile(c.r,c.key.text,c.key.selected,c.heading);keys_[i]=c.key;changed=true;}}
++  previous_=m;previous_valid_=true;if(changed)++revision_;return changed;
++ }
++ const std::vector<std::uint8_t>& pixels()const{return rgba_;}int width()const{return width_;}int height()const{return height_;}std::uint64_t revision()const{return revision_;}unsigned painted_tiles()const{return painted_;}
++};
++} // namespace b3menu
+diff --git a/src/b3replay/menu/spatial_menu.h b/src/b3replay/menu/spatial_menu.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/menu/spatial_menu.h
+@@ -0,0 +1,96 @@
++// SPDX-License-Identifier: MIT
++// Original runtime-neutral interaction implementation. No SDK or haptic calls.
++#pragma once
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdint>
++#include "panel_layout.h"
++namespace b3menu {
++struct Vec { double x=0,y=0,z=0; };
++inline Vec operator+(Vec a,Vec b){return {a.x+b.x,a.y+b.y,a.z+b.z};}
++inline Vec operator-(Vec a,Vec b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
++inline Vec operator*(Vec a,double k){return {a.x*k,a.y*k,a.z*k};}
++inline double dot(Vec a,Vec b){return a.x*b.x+a.y*b.y+a.z*b.z;}
++inline double length(Vec a){return std::sqrt(dot(a,a));}
++inline bool finite(Vec a){return std::isfinite(a.x)&&std::isfinite(a.y)&&std::isfinite(a.z);}
++struct Quat {double x=0,y=0,z=0,w=1;};
++inline bool valid(Quat q){const double n=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;return std::isfinite(n)&&std::abs(n-1)<1e-4;}
++inline Quat inverse(Quat q){return {-q.x,-q.y,-q.z,q.w};}
++inline Quat operator*(Quat a,Quat b){return {a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};}
++inline Vec rotate(Quat q,Vec v){auto t=q*Quat{v.x,v.y,v.z,0}*inverse(q);return {t.x,t.y,t.z};}
++struct Pose {Vec position;Quat orientation;bool valid()const{return finite(position)&&b3menu::valid(orientation);}};
++inline Pose compose(Pose a,Pose b){return {a.position+rotate(a.orientation,b.position),a.orientation*b.orientation};}
++inline Pose inverse(Pose p){const auto q=inverse(p.orientation);return {rotate(q,p.position*-1),q};}
++struct Panel {Pose pose{{0,0,-1.8},{}};double width=1.4,aspect=.75;bool locked=false;
++ bool valid()const{return pose.valid()&&length(pose.position)<=20&&std::isfinite(width)&&width>=.5&&width<=2.5&&std::isfinite(aspect)&&aspect>=.25&&aspect<=2;}};
++struct Hit {Part part=Part::None;int row=-1,corner=-1;double distance=0,u=0,v=0;Vec point;bool hit()const{return part!=Part::None;}};
++inline Hit intersect(const Panel& p,const Pose& aim,const Layout& layout) {
++ Hit h;if(!p.valid()||!aim.valid())return h;
++ const auto inv=inverse(p.pose);const Vec o=compose(inv,aim).position,d=rotate(inv.orientation*aim.orientation,{0,0,-1});
++ if(d.z>=-1e-6)return h;const double t=-o.z/d.z;if(!std::isfinite(t)||t<.02||t>5)return h;
++ const auto at=o+d*t;h.u=.5+at.x/p.width;h.v=.5-at.y/(p.width*p.aspect);if(h.u<0||h.u>1||h.v<0||h.v>1)return {};
++ h.distance=t;h.point=aim.position+rotate(aim.orientation,{0,0,-1})*t;const auto target=layout.target(h.u,h.v);h.part=target.part;h.row=target.row;h.corner=target.corner;return h;
++}
++struct Hand {Pose aim,grip_pose;bool tracked=false,trigger=false,grip=false,confirm=false,back=false;double stick_x=0,stick_y=0;};
++struct Input {std::uint64_t epoch=0;double now=0;bool visible=false,paused=false,focused=false;Vec head;Layout layout;std::array<Hand,2> hands;};
++struct Options {bool laser=true,haptics=true,hover_haptics=true,grabbing=true;double haptic_gain=1,duration_ms=25;
++ bool valid()const{return std::isfinite(haptic_gain)&&haptic_gain>=0&&haptic_gain<=2&&std::isfinite(duration_ms)&&duration_ms>=5&&duration_ms<=80;}};
++enum class Action {None,Choose,Decrease,Increase,Back,Close,Reset};
++struct Pointer {bool visible=false,hit=false,pressed=false;Vec start,end;double u=0,v=0;int row=-1;};
++struct Feedback {double amplitude=0,duration_ms=0;};
++struct Output {Action action=Action::None;int row=-1,hover=-1,hand=-1;bool changed=false,save=false,released=false;std::array<Pointer,2> pointers;std::array<Feedback,2> feedback;};
++class Interaction {
++ std::array<bool,2> armed_{},trigger_{},grip_{},confirm_{},back_{};
++ std::array<double,2> buzz_after_{},buzz_amplitude_{};std::uint64_t epoch_=0,layout_=0;double last_=-1;bool visible_=false;
++ int owner_=-1,second_=-1,corner_=-1,hover_=-1;Pose offset_,start_grip_;Panel start_,opening_,drag_origin_;Vec midpoint_,anchor_;double separation_=0,radius_=0;bool dirty_=false;
++ void cancel(Output& out){out.released=owner_>=0;owner_=second_=corner_=-1;dirty_=false;armed_={};hover_=-1;}
++ void pulse(Output& out,int h,double amplitude,const Input& in,const Options& o){if(!o.haptics||o.haptic_gain==0)return;const double a=std::clamp(amplitude*o.haptic_gain,0.,1.);if(out.feedback[h].amplitude>0){out.feedback[h].amplitude=std::max(out.feedback[h].amplitude,a);return;}if(in.now<buzz_after_[h]&&a<=buzz_amplitude_[h])return;out.feedback[h]={a,o.duration_ms};buzz_after_[h]=in.now+.08;buzz_amplitude_[h]=a;}
++ void start_one(int h,const Input& in,const Panel& p){owner_=h;second_=-1;corner_=-1;start_=p;start_grip_=in.hands[h].grip_pose;offset_=compose(inverse(start_grip_),p.pose);}
++public:
++ bool dragging()const{return owner_>=0;}
++ bool cancel_drag(Panel& panel){if(owner_<0)return false;const bool locked=panel.locked;panel=drag_origin_;panel.locked=locked;Output discarded;cancel(discarded);return true;}
++ Output update(const Input& in,Panel& p,const Options& options={}) {
++  Output out;
++  const bool good=options.valid()&&p.valid()&&in.visible&&in.paused&&in.focused&&in.epoch&&std::isfinite(in.now)&&in.now>=0&&finite(in.head);
++  if(!good||!visible_||epoch_!=in.epoch||layout_!=in.layout.identity()||in.now<last_||in.now-last_>.25){if(owner_>=0){p=drag_origin_;out.changed=true;}cancel(out);if(in.now<last_)buzz_after_={};if(good){opening_=p;visible_=true;}else visible_=false;epoch_=in.epoch;layout_=in.layout.identity();last_=in.now;return out;}
++  const double dt=std::clamp(in.now-last_,0.,.05);last_=in.now;
++  std::array<Hit,2> hits;std::array<bool,2> click{},grab{},back{};
++  for(int h=0;h<2;h++) {
++   const auto& x=in.hands[h];const bool tracked=x.tracked&&x.aim.valid()&&x.grip_pose.valid();
++   if(!tracked){armed_[h]=false;trigger_[h]=grip_[h]=confirm_[h]=back_[h]=false;continue;}
++   if(!x.trigger&&!x.grip&&!x.confirm&&!x.back)armed_[h]=true;
++   click[h]=armed_[h]&&((x.trigger&&!trigger_[h])||(x.confirm&&!confirm_[h]));grab[h]=armed_[h]&&x.grip&&!grip_[h];back[h]=armed_[h]&&x.back&&!back_[h];
++   trigger_[h]=x.trigger;grip_[h]=x.grip;confirm_[h]=x.confirm;back_[h]=x.back;
++   hits[h]=intersect(p,x.aim,in.layout);
++   auto& point=out.pointers[h];point.visible=options.laser;point.hit=hits[h].hit();point.pressed=x.trigger||x.confirm;point.start=x.aim.position;point.end=point.hit?hits[h].point:x.aim.position+rotate(x.aim.orientation,{0,0,-1})*1.5;point.u=hits[h].u;point.v=hits[h].v;point.row=hits[h].row;
++  }
++  // Tracking/focus loss never saves a half-finished drag or synthesizes an action.
++  if(owner_>=0&&(!options.grabbing||p.locked)){const bool locked=p.locked;p=drag_origin_;p.locked=locked;out.changed=true;cancel(out);return out;}
++  if(owner_>=0&&(!in.hands[owner_].tracked||!in.hands[owner_].grip_pose.valid())){p=drag_origin_;out.changed=true;cancel(out);return out;}
++  if(back[0]||back[1]){if(owner_>=0){p=drag_origin_;out.changed=true;cancel(out);}else out.action=Action::Back;return out;}
++  if(owner_>=0) {
++   if(second_>=0&&(!in.hands[second_].tracked||!in.hands[second_].grip||!in.hands[second_].grip_pose.valid())){start_one(owner_,in,p);}
++   if(!in.hands[owner_].grip){
++    if(second_>=0&&in.hands[second_].tracked&&in.hands[second_].grip)start_one(second_,in,p);
++    else {out.save=dirty_;out.released=true;owner_=second_=corner_=-1;dirty_=false;return out;}
++   }
++   if(owner_>=0&&second_<0&&corner_<0){const int other=1-owner_;if(grab[other]&&hits[other].hit()){second_=other;start_=p;start_grip_=in.hands[owner_].grip_pose;midpoint_=(in.hands[0].grip_pose.position+in.hands[1].grip_pose.position)*.5;separation_=length(in.hands[0].grip_pose.position-in.hands[1].grip_pose.position);if(separation_<.08)second_=-1;}}
++   Panel next=p;
++   if(second_>=0){const auto mid=(in.hands[0].grip_pose.position+in.hands[1].grip_pose.position)*.5;const double d=length(in.hands[0].grip_pose.position-in.hands[1].grip_pose.position);const auto q=in.hands[owner_].grip_pose.orientation*inverse(start_grip_.orientation);const double scale=std::clamp(start_.width*d/separation_,.5,2.5)/start_.width;next.width=start_.width*scale;next.pose.orientation=q*start_.pose.orientation;next.pose.position=mid+rotate(q,(start_.pose.position-midpoint_)*scale);}
++   else if(corner_>=0){const auto delta=in.hands[owner_].grip_pose.position-start_grip_.position;const double d=length((start_.pose.position-anchor_)+delta);next.width=std::clamp(start_.width*d/radius_,.5,2.5);next.pose.position=anchor_+(start_.pose.position-anchor_)*(next.width/start_.width);}
++   else next.pose=compose(in.hands[owner_].grip_pose,offset_);
++   const auto& hand=in.hands[owner_];if(std::isfinite(hand.stick_y)&&std::abs(hand.stick_y)>.2){auto d=next.pose.position-in.head;double n=length(d);if(n>.01){const double target=std::clamp(n-hand.stick_y*dt,.4,4.);next.pose.position=in.head+d*(target/n);}}
++   if(next.valid()&&length(next.pose.position-in.head)>=.4&&length(next.pose.position-in.head)<=4){p=next;out.changed=true;dirty_=true;}return out;
++  }
++  for(int h=0;h<2;h++)if(grab[h]&&hits[h].hit()&&options.grabbing&&!p.locked){drag_origin_=p;start_one(h,in,p);if(hits[h].part==Part::Corner){corner_=hits[h].corner;const double x=(corner_&1)?-.5:.5,y=(corner_&2)?.5:-.5;anchor_=p.pose.position+rotate(p.pose.orientation,{x*p.width,y*p.width*p.aspect,0});radius_=length(p.pose.position-anchor_);}pulse(out,h,.35,in,options);return out;}
++  // One deterministic pointer owns selection; a new press overrides passive hover.
++  int active=-1;for(int h=0;h<2;h++)if(hits[h].hit()&&(active<0||click[h]))active=h;
++  if(active>=0){const auto& hit=hits[active];out.hand=active;out.row=hit.row;out.hover=hit.row;const int key=int(hit.part)*10000+hit.row;
++   if(key!=hover_&&options.hover_haptics)pulse(out,active,.10,in,options);hover_=key;
++   if(click[active]){switch(hit.part){case Part::Close:out.action=Action::Close;break;case Part::Reset:p=opening_;out.action=Action::Reset;out.changed=out.save=true;break;case Part::Body:if(hit.row>=0)out.action=hit.u<.20?Action::Decrease:hit.u>.80?Action::Increase:Action::Choose;break;default:break;}pulse(out,active,.30,in,options);}
++  }else hover_=-1;
++  return out;
++ }
++};
++} // namespace b3menu
 diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
 --- a/src/b3replay/nativepad.cpp
 +++ b/src/b3replay/nativepad.cpp
@@ -9273,7 +9905,7 @@ diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
 +    const unsigned physical_raw=physical_wheel_.buttons(delivered,now_s(),b3gfx::xr::effective_focus(focused_.load(),true)&&!xr_foreign_.load()&&!xr_editor_.load()&&capture_==0,physical_driving,xr_paused_.load(),xr_menu_.load());
 +    const unsigned controller_raw=controller_allowed?xrinput::controller_menu_raw(controllers,controller_driving):0u;
 +    const unsigned events=xr_route_.step(delivered,(pads_fresh(0)?xr_raw_.load():0u)|controller_raw|physical_raw|(test_pad_type_>=0?xrinput::buttons(test_pad_):0u),xr_on_.load(),controller_driving,xr_paused_.load(),xr_foreign_.load()||capture_!=0,xr_editor_.load(),xr_slot_.load(),choice,dt,wheel_scene_fresh&&xr_scene_.race_panel);
-+    xr_choice_=choice;xr_menu_=xr_route_.open;xr_hold_=xr_route_.holds(xr_editor_.load());xr_events_.fetch_or(events);
++    xr_choice_=choice;xr_menu_=xr_route_.open;xr_hold_=xr_route_.holds(xr_editor_.load());xr_events_.fetch_or(events);const auto event_sources=b3menu::classify(events,(pads_fresh(0)?xr_raw_.load():0u)|physical_raw|(test_pad_type_>=0?xrinput::buttons(test_pad_):0u),controller_raw);xr_native_events_.fetch_or(event_sources.native);xr_index_events_.fetch_or(event_sources.index);
 +    // Only the left-X byte is offered, after all original input composition. Any stick/key steering takes priority.
 +    const double age=now_s()-xr_steer_stamp_;
 +    const bool road_allowed=!crash_context&&xr_on_.load()&&controller_driving&&!xr_paused_.load()&&!xr_foreign_.load()&&!xr_hold_.load()&&!xrinput::native_steering_present(last_);
@@ -9313,11 +9945,12 @@ diff --git a/src/b3replay/nativepad.cpp b/src/b3replay/nativepad.cpp
 diff --git a/src/b3replay/nativepad.h b/src/b3replay/nativepad.h
 --- a/src/b3replay/nativepad.h
 +++ b/src/b3replay/nativepad.h
-@@ -29,22 +29,53 @@
+@@ -29,22 +29,55 @@
  #include "../native/pad_gyro.h"
  #include "../native/pad_triggers.h"
  #include "prompts.h"
 +#include "xr_input.h"
++#include "menu/event_sources.h"
 +#include "xr_gameplay.h"
 +#include "xr_steering.h"
 +#include "physical_wheel/runtime.h"
@@ -9359,6 +9992,7 @@ diff --git a/src/b3replay/nativepad.h b/src/b3replay/nativepad.h
 +    void xr_steering_options(xrinput::SteeringOptions options);
 +    xrinput::SteeringSource xr_steering_source()const{return static_cast<xrinput::SteeringSource>(std::max(0,xr_steering_source_.load()));}
 +    unsigned take_xr_events(){return xr_events_.exchange(0);}
++    b3menu::EventSources take_xr_event_sources(){std::lock_guard<std::mutex> l(mu_);return {xr_events_.exchange(0),xr_native_events_.exchange(0),xr_index_events_.exchange(0)};}
 +    int xr_camera()const{return xr_choice_.load();}
 +    void xr_camera(int mode){xr_choice_.store(std::clamp(mode,0,2));}
 +    bool xr_menu()const{return xr_menu_.load();}
@@ -9368,7 +10002,7 @@ diff --git a/src/b3replay/nativepad.h b/src/b3replay/nativepad.h
      // Game thread: the report for this VBlank (keys composed with the gamepads); the ramp advances by dt seconds.
      std::array<std::uint8_t, 32> sample(float dt);
      // pad2 (local 2-player): port 2's report for this VBlank into `out` -- the second gamepad's (input_keys.h PadSeats:
-@@ -206,7 +237,7 @@
+@@ -206,7 +239,7 @@
      // Ctrl / GUI held, and that modifier is not itself bound to anything: a window shortcut, not a game key
      bool shortcut_mods(unsigned sdl_mod) const;
  
@@ -9377,7 +10011,7 @@ diff --git a/src/b3replay/nativepad.h b/src/b3replay/nativepad.h
      // click or the wheel counts as the keyboard for the prompts (the key caps stay while the mouse is used), a key or a
      // pad button hides the cursor. Scripted (b3r_pad_mouse): kind 0 move to (x, y), 1 button n down, 2 up, 3 wheel n.
      void mouse(int kind, float x, float y, int n);
-@@ -224,6 +255,12 @@
+@@ -224,6 +257,12 @@
      int take_text(char* out, int max);
  
  private:
@@ -9386,7 +10020,7 @@ diff --git a/src/b3replay/nativepad.h b/src/b3replay/nativepad.h
 +    xrinput::Router xr_route_;
 +    std::atomic<bool> xr_on_{false},xr_paused_{false},xr_foreign_{false},xr_editor_{false},xr_menu_{false},xr_hold_{false};
 +    std::atomic<int> xr_slot_{-1},xr_choice_{0};
-+    std::atomic<unsigned> xr_raw_{0},xr_events_{0};
++    std::atomic<unsigned> xr_raw_{0},xr_events_{0},xr_native_events_{0},xr_index_events_{0};
      std::array<std::uint8_t, 32> last_{};
      mutable std::mutex mu_;
      b3native::input::KeyPad keys_;
@@ -10641,6 +11275,156 @@ new file mode 100644
 +};
 +}  // namespace b3replay::stereo
 +#endif
+diff --git a/src/b3replay/temporal/deferred_history.h b/src/b3replay/temporal/deferred_history.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/temporal/deferred_history.h
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "pair_retention.h"
++#include "b3gfx/xr_temporal.h"
++namespace b3temporal39 {
++namespace t=b3gfx::xr::temporal;
++class DeferredHistory {
++ t::History history_;b3temporal37::PairRetention retained_;t::History::Ticket ticket_;unsigned eyes_=0;std::uint64_t command_=0;bool submitted_=false,invalidated_=false,committed_=false;
++public:
++ DeferredHistory(std::function<bool(const b3temporal37::Image&)> pin,std::function<void(const b3temporal37::Image&)> unpin):retained_(std::move(pin),std::move(unpin)){}
++ bool prepare(const b3temporal37::Pair& buffers,const t::Pair& transforms,unsigned gates){
++  if(retained_.busy()||!t::ready(gates)||b3temporal37::qualify(buffers)!=b3temporal37::Failure::None||buffers.frame!=transforms.id||buffers.epoch!=transforms.epoch||buffers.context!=transforms.context)return false;
++  for(const auto& e:transforms.eyes)if(e.render.width!=buffers.render_width||e.render.height!=buffers.render_height||e.output.width!=buffers.output_width||e.output.height!=buffers.output_height)return false;
++  auto pending=history_.prepare(transforms);if(!pending.data.valid)return false;
++  if(!retained_.begin(buffers)){history_.invalidate(t::Aborted);return false;}ticket_=pending;eyes_=0;command_=0;submitted_=false;committed_=false;return true;
++ }
++ bool start(std::uint64_t command,bool qualified_external_scope){if(!retained_.start_recording(ticket_.data.frame.id,ticket_.data.frame.epoch,command,qualified_external_scope))return false;command_=command;return true;}
++ bool eye(unsigned eye){if(!command_||submitted_||eye>1||(eyes_&(1u<<eye)))return false;eyes_|=1u<<eye;return true;}
++ bool submit(bool SDL_state_restored){if(!retained_.submit(command_,eyes_==3,SDL_state_restored))return false;submitted_=true;return true;}
++ // True means resources retired; history_committed distinguishes discarded history.
++ bool complete(std::uint64_t frame,std::uint64_t epoch,std::uint64_t command,bool pair_fence_signalled){
++  if(!retained_.complete(frame,epoch,command,pair_fence_signalled))return false;
++  if(invalidated_){history_.invalidate(t::Context);committed_=false;}else committed_=history_.commit(ticket_,true);
++  invalidated_=false;eyes_=0;command_=0;submitted_=false;return true;
++ }
++ bool abort(bool whole_buffer_discarded){if(!retained_.cancel(command_,whole_buffer_discarded))return false;history_.invalidate(t::Aborted);eyes_=0;command_=0;submitted_=false;invalidated_=committed_=false;return true;}
++ void invalidate_history(){committed_=false;if(retained_.busy())invalidated_=true;else history_.invalidate(t::Context);}
++ bool history_committed()const{return committed_;}
++ bool busy()const{return retained_.busy();}unsigned reset_reasons()const{return ticket_.data.reset;}
++};
++} // namespace b3temporal39
+diff --git a/src/b3replay/temporal/eye_buffers.h b/src/b3replay/temporal/eye_buffers.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/temporal/eye_buffers.h
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: MIT
++// GPU-independent same-render depth/motion qualification. No vendor calls.
++#pragma once
++#include <array>
++#include <cmath>
++#include <cstdint>
++namespace b3temporal37 {
++enum class Format{Unknown,Color,Depth,FloatDepth,MotionRG};
++struct Image {std::uint64_t image=0,view=0,device=0,epoch=0,frame=0,visibility=0;unsigned eye=2,width=0,height=0,samples=0;Format format=Format::Unknown;bool sampled=false,stored=false,retained=false;};
++struct Eye {Image color,source_depth,depth,motion,output;double jitter_x=0,jitter_y=0;bool dense_motion=false,previous_geometry=false,jitter_excluded=true;};
++struct Pair {std::uint64_t frame=0,epoch=0,device=0,context=0;unsigned render_width=0,render_height=0,output_width=0,output_height=0;std::array<Eye,2> eyes;bool immutable_draw_snapshot=false,external_scope_qualified=false,vendor_qualified=false;};
++enum class Failure{None,Metadata,Aliased,Extent,SameRender,Storage,Depth,Motion,Jitter,ExternalScope,Vendor};
++inline bool extent(unsigned w,unsigned h){return w>0&&h>0&&w<=16384&&h<=16384;}
++inline Failure qualify_images(const Pair& p){
++ if(!p.frame||!p.epoch||!p.device||!p.context||!p.immutable_draw_snapshot||!extent(p.render_width,p.render_height)||!extent(p.output_width,p.output_height)||p.render_width>p.output_width||p.render_height>p.output_height)return Failure::Metadata;
++ std::array<std::uint64_t,10> ids{},views{};unsigned count=0;
++ for(unsigned i=0;i<2;i++){
++  const auto& e=p.eyes[i];const std::array<const Image*,5> all{&e.color,&e.source_depth,&e.depth,&e.motion,&e.output};
++  for(unsigned k=0;k<all.size();k++){const auto& b=*all[k];if(!b.image||!b.view||b.device!=p.device||b.epoch!=p.epoch||b.frame!=p.frame||b.eye!=i)return Failure::Metadata;
++   for(unsigned j=0;j<count;j++)if(ids[j]==b.image||views[j]==b.view)return Failure::Aliased;ids[count]=b.image;views[count++]=b.view;
++   if(b.width!=(k==4?p.output_width:p.render_width)||b.height!=(k==4?p.output_height:p.render_height))return Failure::Extent;
++   if(!b.retained||!b.stored||(k!=4&&!b.sampled))return Failure::Storage;
++   if(k<4&&(!b.visibility||b.visibility!=e.color.visibility))return Failure::SameRender;
++  }
++  if(e.color.format!=Format::Color||e.output.format!=Format::Color||e.color.samples!=1||e.output.samples!=1)return Failure::Metadata;
++  if(e.source_depth.format!=Format::Depth||e.depth.format!=Format::FloatDepth||e.depth.samples!=1||(e.source_depth.samples!=1&&e.source_depth.samples!=2&&e.source_depth.samples!=4&&e.source_depth.samples!=8))return Failure::Depth;
++  if(e.motion.format!=Format::MotionRG||e.motion.samples!=1||!e.dense_motion||!e.previous_geometry)return Failure::Motion;
++  if(!std::isfinite(e.jitter_x)||!std::isfinite(e.jitter_y)||std::abs(e.jitter_x)>.5||std::abs(e.jitter_y)>.5||!e.jitter_excluded)return Failure::Jitter;
++ }
++ // Matching phase in each eye is deliberate; views/projections/history stay separate.
++ if(p.eyes[0].jitter_x!=p.eyes[1].jitter_x||p.eyes[0].jitter_y!=p.eyes[1].jitter_y)return Failure::Jitter;
++ return Failure::None;
++}
++inline Failure qualify(const Pair& p){
++ const auto images=qualify_images(p);if(images!=Failure::None)return images;
++ if(!p.external_scope_qualified)return Failure::ExternalScope;
++ if(!p.vendor_qualified)return Failure::Vendor;
++ return Failure::None;
++}
++struct Motion {double x=0,y=0;bool valid=false;};
++// Previous-minus-current render-pixel displacement, top-left framebuffer Y.
++// Both clip positions must be computed with unjittered matrices and the proper
++// previous/current object/skinning geometry. This cannot invent missing geometry.
++inline Motion motion(std::array<double,4> current,std::array<double,4> previous,unsigned w,unsigned h){
++ if(!extent(w,h)||current[3]<=1e-6||previous[3]<=1e-6)return {};
++ for(double v:current)if(!std::isfinite(v))return {};for(double v:previous)if(!std::isfinite(v))return {};
++ const double x=(previous[0]/previous[3]-current[0]/current[3])*.5*w,y=(current[1]/current[3]-previous[1]/previous[3])*.5*h;
++ return std::isfinite(x)&&std::isfinite(y)?Motion{x,y,true}:Motion{};
++}
++// Two-eye choice only. Never retain a newly jittered eye as the native fallback.
++struct Decision {bool temporal=false,rerender_unjittered=false;Failure why=Failure::Metadata;};
++inline Decision decide(const Pair& p,bool jitter_was_applied){auto why=qualify(p);return {why==Failure::None,why!=Failure::None&&jitter_was_applied,why};}
++} // namespace b3temporal37
+diff --git a/src/b3replay/temporal/pair_retention.h b/src/b3replay/temporal/pair_retention.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/temporal/pair_retention.h
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "eye_buffers.h"
++#include <functional>
++#include <vector>
++namespace b3temporal37 {
++// Pin callbacks are injected. No SDL or vendor functions are called by this model.
++class PairRetention {
++ enum class State{Idle,Pinned,Recorded,Submitted};State state_=State::Idle;
++ std::vector<Image> held_;std::uint64_t frame_=0,epoch_=0,command_=0;
++ std::function<bool(const Image&)> pin_;std::function<void(const Image&)> unpin_;
++ bool release() noexcept {while(!held_.empty()){try{unpin_(held_.back());}catch(...){return false;}held_.pop_back();}state_=State::Idle;frame_=epoch_=command_=0;return true;}
++public:
++ PairRetention(std::function<bool(const Image&)> pin,std::function<void(const Image&)> unpin):pin_(std::move(pin)),unpin_(std::move(unpin)){}
++ PairRetention(const PairRetention&)=delete;PairRetention& operator=(const PairRetention&)=delete;
++ // No destructor cleanup of a potentially submitted command buffer. Caller keeps
++ // the owner alive through completion/device teardown; time alone never releases.
++ bool begin(const Pair& pair){
++  if(state_!=State::Idle||qualify_images(pair)!=Failure::None||!pin_||!unpin_)return false;
++  try{held_.reserve(10);state_=State::Pinned;for(const auto& e:pair.eyes)for(const Image* i:{&e.color,&e.source_depth,&e.depth,&e.motion,&e.output}){
++   if(!pin_(*i)){release();return false;}held_.push_back(*i);
++  }frame_=pair.frame;epoch_=pair.epoch;return true;}catch(...){release();return false;}
++ }
++ // Call before recording the first external GPU command.
++ bool start_recording(std::uint64_t frame,std::uint64_t epoch,std::uint64_t command,bool external_scope_qualified){if(state_!=State::Pinned||frame!=frame_||epoch!=epoch_||!command||!external_scope_qualified)return false;command_=command;state_=State::Recorded;return true;}
++ bool submit(std::uint64_t command,bool both_eyes_recorded,bool SDL_state_restored){if(state_!=State::Recorded||command!=command_||!both_eyes_recorded||!SDL_state_restored)return false;state_=State::Submitted;return true;}
++ bool cancel(std::uint64_t command,bool whole_unsubmitted_buffer_discarded){if(state_==State::Idle||state_==State::Submitted)return false;if(state_==State::Recorded&&(!whole_unsubmitted_buffer_discarded||command!=command_))return false;return release();}
++ bool complete(std::uint64_t frame,std::uint64_t epoch,std::uint64_t command,bool whole_pair_fence_complete){if(state_!=State::Submitted||frame!=frame_||epoch!=epoch_||command!=command_||!whole_pair_fence_complete)return false;return release();}
++ bool busy()const{return state_!=State::Idle;}unsigned retained()const{return unsigned(held_.size());}
++};
++} // namespace b3temporal37
+diff --git a/src/b3replay/temporal/sdl_depth_plan.h b/src/b3replay/temporal/sdl_depth_plan.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/temporal/sdl_depth_plan.h
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "eye_buffers.h"
++#include <SDL3/SDL_gpu.h>
++namespace b3temporal37 {
++struct DepthPlan {SDL_GPUTextureCreateInfo source{},resolved{},motion{};SDL_GPUStoreOp store=SDL_GPU_STOREOP_STORE;bool cycle=false,valid=false;};
++inline DepthPlan depth_plan(unsigned w,unsigned h,unsigned samples,bool format_sampling_qualified){
++ DepthPlan p;if(!extent(w,h)||!format_sampling_qualified)return p;
++ SDL_GPUSampleCount count;switch(samples){case 1:count=SDL_GPU_SAMPLECOUNT_1;break;case 2:count=SDL_GPU_SAMPLECOUNT_2;break;case 4:count=SDL_GPU_SAMPLECOUNT_4;break;case 8:count=SDL_GPU_SAMPLECOUNT_8;break;default:return p;}
++ p.source.type=SDL_GPU_TEXTURETYPE_2D;p.source.format=SDL_GPU_TEXTUREFORMAT_D32_FLOAT;p.source.usage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;p.source.width=w;p.source.height=h;p.source.layer_count_or_depth=1;p.source.num_levels=1;p.source.sample_count=count;
++ p.resolved=p.source;p.resolved.format=SDL_GPU_TEXTUREFORMAT_R32_FLOAT;p.resolved.sample_count=SDL_GPU_SAMPLECOUNT_1;p.resolved.usage=SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE|SDL_GPU_TEXTUREUSAGE_SAMPLER;
++ p.motion=p.source;p.motion.format=SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;p.motion.sample_count=SDL_GPU_SAMPLECOUNT_1;p.motion.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
++ p.valid=true;return p; // descriptor only; never creates a texture or queries a device
++}
++} // namespace b3temporal37
 diff --git a/src/b3replay/view.cpp b/src/b3replay/view.cpp
 --- a/src/b3replay/view.cpp
 +++ b/src/b3replay/view.cpp
@@ -12003,7 +12787,7 @@ diff --git a/src/b3replay/xr_hud.h b/src/b3replay/xr_hud.h
 new file mode 100644
 --- /dev/null
 +++ b/src/b3replay/xr_hud.h
-@@ -0,0 +1,826 @@
+@@ -0,0 +1,839 @@
 +// Spatial HUD: original art/blending, independent layouts and guarded controller editing.
 +#pragma once
 +#include "xr_profile_path.h"
@@ -12105,6 +12889,14 @@ new file mode 100644
 +        return false;
 +    M inv;
 +    return inverse(m, inv);
++}
++// World-space panels travel with the track/car. Local profile limits do not apply
++// to their translation or game-unit scale; validate saved local transforms below.
++inline bool world_affine(const M& m){
++    for(float n:m)if(!std::isfinite(n))return false;
++    if(std::abs(m[3])+std::abs(m[7])+std::abs(m[11])+std::abs(m[15]-1)>1e-4)return false;
++    const double det=double(m[0])*(double(m[5])*m[10]-double(m[9])*m[6])-double(m[4])*(double(m[1])*m[10]-double(m[9])*m[2])+double(m[8])*(double(m[1])*m[6]-double(m[5])*m[2]);
++    M inv;return det>0&&std::isfinite(det)&&inverse(m,inv);
 +}
 +inline M anchor(const Mat34 &c) {
 +    M m = identity();
@@ -12529,14 +13321,19 @@ new file mode 100644
 +            }
 +    }
 +    bool external(std::uint64_t id,const std::string& name,const M& world,const std::array<M,2>& anchors,int attach){
-+        if(profile<0||attach<0||attach>1||!valid(world)||(attach==1&&!car_available))return false;
++        if(profile<0||attach<0||attach>1||!world_affine(world)||(attach==1&&!car_available))return false;
 +        auto key=std::make_pair(profile,id);if(!layouts.count(key)){M inv,local;if(!inverse(anchors[attach],inv)||!accepted_local(mul(inv,world),local))return false;Widget w;w.attach=attach;w.local=local;layouts[key]=w;}
 +        names[id]=name;auto& w=layouts.at(key);geometry.push_back({id,{-.5f,-.5f,.5f,.5f},mul(anchors[w.attach],displayed(w))});return true;
 +    }
 +    bool external_model(std::uint64_t id,const std::array<M,2>& anchors,M& world)const{
 +        auto it=layouts.find({profile,id});if(it==layouts.end())return false;const auto& w=it->second;
 +        if(!w.visible||(w.attach==1&&!car_available)||(preview&&isolate&&selected!=id))return false;
-+        world=mul(anchors[w.attach],displayed(w));return valid(world);
++        world=mul(anchors[w.attach],displayed(w));return world_affine(world);
++    }
++    bool recover_external(std::uint64_t id,int attach,const M& display){
++        M local;if(profile<0||attach<0||attach>1||!accepted_local(display,local))return false;
++        begin_draft();Widget w;w.attach=attach;w.local=local;w.visible=true;w.locked=false;
++        layouts[{profile,id}]=w;selected=id;dirty=true;held_=-1;release_=true;return true;
 +    }
 +    void reset_element(std::uint64_t id){begin_draft();layouts.erase({profile,id});dirty=true;reset();}
 +    void update(const std::array<b3gfx::xr::Hand, 2> &hands, const std::array<M, 2> &poses,
@@ -13136,7 +13933,7 @@ diff --git a/src/b3replay/xr_mod_menu.h b/src/b3replay/xr_mod_menu.h
 new file mode 100644
 --- /dev/null
 +++ b/src/b3replay/xr_mod_menu.h
-@@ -0,0 +1,880 @@
+@@ -0,0 +1,892 @@
 +#pragma once
 +#include "xr_hud_scope.h"
 +#include "xr_profile_path.h"
@@ -13172,6 +13969,7 @@ new file mode 100644
 +  int immersive_crash=0,crash_roll=0;
 +  int hide_driver=0, large_panel_cm=300, stereo_replays=1;
 +  int race_panels=1,race_panel_car=1,race_hide_bars=0;
++  int results_mode=0,results_distance_cm=225,results_width_cm=300;
 +  int rear_anchor=0,rear_camera_right_cm=0,rear_camera_height_cm=40,rear_camera_forward_cm=125;
 +  int hide_windows=1, rear_enabled=0,rear_right_cm=0,rear_height_cm=105,rear_forward_cm=80,rear_width_cm=55,rear_size_cm=18,rear_fov=70,rear_flip=1;
 +  int wheel_mode=0,wheel_right_cm=-32,wheel_height_cm=56,wheel_forward_cm=55,wheel_radius_cm=18,wheel_tilt=15,wheel_drive=1;
@@ -13184,7 +13982,7 @@ new file mode 100644
 +  int world_percent = 100, near_cm = 5, panel_distance_cm = 150,
 +      panel_width_cm = 140, panel_height_cm = 0;
 +  bool valid() const {
-+    return race_panels>=0&&race_panels<=1&&race_panel_car>=0&&race_panel_car<=1&&race_hide_bars>=0&&race_hide_bars<=1&&hud_scope>=0&&hud_scope<=3&&wheel_grip_sensor>=0&&wheel_grip_sensor<=2&&wheel_force_press>=5&&wheel_force_press<=80&&wheel_force_release>=1&&wheel_force_release<=50&&wheel_force_release+3<=wheel_force_press&&wheel_release_ms>=0&&wheel_release_ms<=150&&wheel_recovery_ms>=0&&wheel_recovery_ms<=1000&&wheel_learned_defaults>=0&&wheel_learned_defaults<=1&&hud_seat_fit>=0&&hud_seat_fit<=1&&hud_reference_right_cm>=-200&&hud_reference_right_cm<=200&&hud_reference_height_cm>=30&&hud_reference_height_cm<=300&&hud_reference_forward_cm>=-300&&hud_reference_forward_cm<=400&&wheel_linear>=0&&wheel_linear<=1&&steering_diagnostics>=0&&steering_diagnostics<=1&&index_deadzone>=0&&index_deadzone<=40&&index_gain>=25&&index_gain<=300&&index_curve>=25&&index_curve<=300&&index_smoothing>=0&&index_smoothing<=200&&index_limit>=20&&index_limit<=100&&index_left_range>=50&&index_left_range<=150&&index_right_range>=50&&index_right_range<=150&&index_centre>=-20&&index_centre<=20&&index_linear>=0&&index_linear<=1&&wheel_pickup_mode>=0&&wheel_pickup_mode<=1&&wheel_stick_takeover>=5&&wheel_stick_takeover<=40&&wheel_pickup>=5&&wheel_pickup<=40&&wheel_handover_ms>=0&&wheel_handover_ms<=500&&wheel_jitter>=0&&wheel_jitter<=30&&wheel_slew>=0&&wheel_slew<=2000&&immersive_crash>=0&&immersive_crash<=1&&crash_roll>=0&&crash_roll<=1&&index_bindings.valid()&&calibration_hold_ms>=500&&calibration_hold_ms<=2500&&calibration_force>=20&&calibration_force<=90&&hud_autosave>=0&&hud_autosave<=1&&hud_tool>=0&&hud_tool<=3&&hud_drag>=25&&hud_drag<=200&&hud_step>=1&&hud_step<=10&&hud_rotation_step>=1&&hud_rotation_step<=15&&camera_step_cm>=1&&camera_step_cm<=10&&camera_autosave>=0&&camera_autosave<=1&&wheel_left_gain>=25&&wheel_left_gain<=300&&wheel_right_gain>=25&&wheel_right_gain<=300&&wheel_tune_step>=1&&wheel_tune_step<=10&&wheel_gain>=25&&wheel_gain<=400&&wheel_curve>=25&&wheel_curve<=300&&wheel_min_output>=0&&wheel_min_output<=30&&wheel_limit>=20&&wheel_limit<=100&&wheel_min_output<=wheel_limit&&wheel_onehand_gain>=25&&wheel_onehand_gain<=300&&wheel_antiwindup>=0&&wheel_antiwindup<=1&&wheel_invert>=0&&wheel_invert<=1&&wheel_opacity>=10&&wheel_opacity<=90&&wheel_hands>=0&&wheel_hands<=1&&wheel_grip_press>=30&&wheel_grip_press<=90&&wheel_grip_release>=5&&wheel_grip_release<=60&&wheel_grip_release+10<=wheel_grip_press&&rear_anchor>=0&&rear_anchor<=2&&rear_camera_right_cm>=-150&&rear_camera_right_cm<=150&&rear_camera_height_cm>=-100&&rear_camera_height_cm<=150&&rear_camera_forward_cm>=50&&rear_camera_forward_cm<=350&&large_panel_cm>=0&&large_panel_cm<=500&&(large_panel_cm==0||large_panel_cm>=150)&&stereo_replays>=0&&stereo_replays<=1&&navigation.valid() && hide_driver>=0 && hide_driver<=1 && hide_windows>=0 && hide_windows<=1 && rear_enabled>=0 && rear_enabled<=1 && rear_right_cm>=-150 && rear_right_cm<=150 && rear_height_cm>=30 && rear_height_cm<=220 && rear_forward_cm>=-200 && rear_forward_cm<=300 && rear_width_cm>=20 && rear_width_cm<=120 && rear_size_cm>=10 && rear_size_cm<=60 && rear_fov>=40 && rear_fov<=110 && rear_flip>=0 && rear_flip<=1 && wheel_mode>=0 && wheel_mode<=1 && wheel_right_cm>=-100 && wheel_right_cm<=100 && wheel_height_cm>=20 && wheel_height_cm<=150 && wheel_forward_cm>=-100 && wheel_forward_cm<=200 && wheel_radius_cm>=10 && wheel_radius_cm<=40 && wheel_tilt>=-45 && wheel_tilt<=60 && wheel_drive>=0 && wheel_drive<=1 && hud_size >= 50 && hud_size <= 250 && hud_distance_cm >= 60 && hud_distance_cm <= 350 && hud_height_cm >= -100 && hud_height_cm <= 100 && upscale >= 0 && upscale <= 4 && sharpness >= 0 && sharpness <= 100 && wheel_enabled >= 0 && wheel_enabled <= 1 && wheel_degrees >= 10 && wheel_degrees <= 360 && wheel_deadzone >= 0 && wheel_deadzone <= 20 && wheel_smoothing >= 0 && wheel_smoothing <= 200 && camera.valid() && world_percent >= 50 && world_percent <= 200 &&
++    return results_mode>=0&&results_mode<=1&&results_distance_cm>=150&&results_distance_cm<=500&&results_width_cm>=75&&results_width_cm<=350&&race_panels>=0&&race_panels<=1&&race_panel_car>=0&&race_panel_car<=1&&race_hide_bars>=0&&race_hide_bars<=1&&hud_scope>=0&&hud_scope<=3&&wheel_grip_sensor>=0&&wheel_grip_sensor<=2&&wheel_force_press>=5&&wheel_force_press<=80&&wheel_force_release>=1&&wheel_force_release<=50&&wheel_force_release+3<=wheel_force_press&&wheel_release_ms>=0&&wheel_release_ms<=150&&wheel_recovery_ms>=0&&wheel_recovery_ms<=1000&&wheel_learned_defaults>=0&&wheel_learned_defaults<=1&&hud_seat_fit>=0&&hud_seat_fit<=1&&hud_reference_right_cm>=-200&&hud_reference_right_cm<=200&&hud_reference_height_cm>=30&&hud_reference_height_cm<=300&&hud_reference_forward_cm>=-300&&hud_reference_forward_cm<=400&&wheel_linear>=0&&wheel_linear<=1&&steering_diagnostics>=0&&steering_diagnostics<=1&&index_deadzone>=0&&index_deadzone<=40&&index_gain>=25&&index_gain<=300&&index_curve>=25&&index_curve<=300&&index_smoothing>=0&&index_smoothing<=200&&index_limit>=20&&index_limit<=100&&index_left_range>=50&&index_left_range<=150&&index_right_range>=50&&index_right_range<=150&&index_centre>=-20&&index_centre<=20&&index_linear>=0&&index_linear<=1&&wheel_pickup_mode>=0&&wheel_pickup_mode<=1&&wheel_stick_takeover>=5&&wheel_stick_takeover<=40&&wheel_pickup>=5&&wheel_pickup<=40&&wheel_handover_ms>=0&&wheel_handover_ms<=500&&wheel_jitter>=0&&wheel_jitter<=30&&wheel_slew>=0&&wheel_slew<=2000&&immersive_crash>=0&&immersive_crash<=1&&crash_roll>=0&&crash_roll<=1&&index_bindings.valid()&&calibration_hold_ms>=500&&calibration_hold_ms<=2500&&calibration_force>=20&&calibration_force<=90&&hud_autosave>=0&&hud_autosave<=1&&hud_tool>=0&&hud_tool<=3&&hud_drag>=25&&hud_drag<=200&&hud_step>=1&&hud_step<=10&&hud_rotation_step>=1&&hud_rotation_step<=15&&camera_step_cm>=1&&camera_step_cm<=10&&camera_autosave>=0&&camera_autosave<=1&&wheel_left_gain>=25&&wheel_left_gain<=300&&wheel_right_gain>=25&&wheel_right_gain<=300&&wheel_tune_step>=1&&wheel_tune_step<=10&&wheel_gain>=25&&wheel_gain<=400&&wheel_curve>=25&&wheel_curve<=300&&wheel_min_output>=0&&wheel_min_output<=30&&wheel_limit>=20&&wheel_limit<=100&&wheel_min_output<=wheel_limit&&wheel_onehand_gain>=25&&wheel_onehand_gain<=300&&wheel_antiwindup>=0&&wheel_antiwindup<=1&&wheel_invert>=0&&wheel_invert<=1&&wheel_opacity>=10&&wheel_opacity<=90&&wheel_hands>=0&&wheel_hands<=1&&wheel_grip_press>=30&&wheel_grip_press<=90&&wheel_grip_release>=5&&wheel_grip_release<=60&&wheel_grip_release+10<=wheel_grip_press&&rear_anchor>=0&&rear_anchor<=2&&rear_camera_right_cm>=-150&&rear_camera_right_cm<=150&&rear_camera_height_cm>=-100&&rear_camera_height_cm<=150&&rear_camera_forward_cm>=50&&rear_camera_forward_cm<=350&&large_panel_cm>=0&&large_panel_cm<=500&&(large_panel_cm==0||large_panel_cm>=150)&&stereo_replays>=0&&stereo_replays<=1&&navigation.valid() && hide_driver>=0 && hide_driver<=1 && hide_windows>=0 && hide_windows<=1 && rear_enabled>=0 && rear_enabled<=1 && rear_right_cm>=-150 && rear_right_cm<=150 && rear_height_cm>=30 && rear_height_cm<=220 && rear_forward_cm>=-200 && rear_forward_cm<=300 && rear_width_cm>=20 && rear_width_cm<=120 && rear_size_cm>=10 && rear_size_cm<=60 && rear_fov>=40 && rear_fov<=110 && rear_flip>=0 && rear_flip<=1 && wheel_mode>=0 && wheel_mode<=1 && wheel_right_cm>=-100 && wheel_right_cm<=100 && wheel_height_cm>=20 && wheel_height_cm<=150 && wheel_forward_cm>=-100 && wheel_forward_cm<=200 && wheel_radius_cm>=10 && wheel_radius_cm<=40 && wheel_tilt>=-45 && wheel_tilt<=60 && wheel_drive>=0 && wheel_drive<=1 && hud_size >= 50 && hud_size <= 250 && hud_distance_cm >= 60 && hud_distance_cm <= 350 && hud_height_cm >= -100 && hud_height_cm <= 100 && upscale >= 0 && upscale <= 4 && sharpness >= 0 && sharpness <= 100 && wheel_enabled >= 0 && wheel_enabled <= 1 && wheel_degrees >= 10 && wheel_degrees <= 360 && wheel_deadzone >= 0 && wheel_deadzone <= 20 && wheel_smoothing >= 0 && wheel_smoothing <= 200 && camera.valid() && world_percent >= 50 && world_percent <= 200 &&
 +           near_cm >= 2 && near_cm <= 30 && panel_distance_cm >= 80 &&
 +           panel_distance_cm <= 300 && panel_width_cm >= 60 &&
 +           panel_width_cm <= 200 && panel_height_cm >= -80 &&
@@ -13212,7 +14010,7 @@ new file mode 100644
 +  Panel,
 +  Controls,
 +  Diagnostics,
-+  Wheel, WheelPosition, Rear, Navigation, WheelComfort, HudElements, WheelResponse, HudCatalog, HudTools, IndexBindings, CockpitSetup, WheelAdvanced, IndexResponse, RacePanels
++  Wheel, WheelPosition, Rear, Navigation, WheelComfort, HudElements, WheelResponse, HudCatalog, HudTools, IndexBindings, CockpitSetup, WheelAdvanced, IndexResponse, RacePanels, SpatialMenu
 +};
 +enum class Action {
 +  None,
@@ -13224,7 +14022,7 @@ new file mode 100644
 +  SaveHud,
 +  CancelHud,
 +  ResetHud,
-+  CalibrateWheel, SaveCar, LoadCar, ResetCar, BrowseHud, AdjustHudElement, GrabHudElement, SelectHud, CatalogHud, OpenHudTools, AdjustHudTools, SaveWheel, ResetWheel, SelectRear, SelectRacePanel, ResetRacePanel
++  CalibrateWheel, SaveCar, LoadCar, ResetCar, BrowseHud, AdjustHudElement, GrabHudElement, SelectHud, CatalogHud, OpenHudTools, AdjustHudTools, SaveWheel, ResetWheel, SelectRear, SelectRacePanel, ResetRacePanel, RecoverRear, SpatialInput
 +};
 +inline const char *on(bool v) { return v ? "ON" : "OFF"; }
 +inline std::string metres(int cm) {
@@ -13236,6 +14034,8 @@ new file mode 100644
 +  Settings values;
 +  Page page = Page::Home;
 +  int selected = 0;
++  bool spatial_available=false;
++  std::vector<std::string> spatial_rows={"SPATIAL MENU UNAVAILABLE","BACK"};
 +  bool reset_armed = false;
 +  std::string status = "CHANGES SAVE AND APPLY AS YOU ADJUST";
 +  std::string steering_status="NONE";
@@ -13249,11 +14049,13 @@ new file mode 100644
 +  static int physical_page(Page p){return p==Page::Physical?0:p==Page::PhysicalDevices?1:p==Page::PhysicalCal?2:p==Page::PhysicalTune?3:p==Page::PhysicalButtons?4:-1;}
 +  std::vector<std::string> physical_rows={"OPEN PHYSICAL WHEEL SETUP","BACK"};
 +  static Page parent(Page p) {
++    if(p==Page::SpatialMenu)return Page::Home;
 +    if(physical_page(p)>=0)return p==Page::Physical?Page::Home:Page::Physical;
 +    return p==Page::RacePanels?Page::Panel:p==Page::IndexResponse?Page::Wheel:p==Page::HudTools?Page::HudElements:p==Page::HudCatalog?Page::Hud:p==Page::WheelAdvanced?Page::WheelResponse:p==Page::HudElements?Page::Hud:(p==Page::WheelComfort||p==Page::WheelResponse)?Page::Wheel:p==Page::WheelPosition?Page::Wheel:p == Page::Hood || p == Page::Driver ? Page::Camera : Page::Home;
 +  }
 +  static const char *title(Page p) {
 +    switch (p) {
++    case Page::SpatialMenu:return "SPATIAL MENU CONTROLS";
 +    case Page::Physical:return "PHYSICAL WHEEL / PEDALS";case Page::PhysicalDevices:return "SELECT INPUT DEVICE";case Page::PhysicalCal:return "PAUSED WHEEL CALIBRATION";case Page::PhysicalTune:return "PHYSICAL STEERING / PEDAL RESPONSE";case Page::PhysicalButtons:return "PHYSICAL WHEEL BUTTONS";
 +    case Page::HudElements:return "INDIVIDUAL HUD ELEMENTS";
 +    case Page::WheelComfort:return "WHEEL GRIP AND COMFORT";
@@ -13265,7 +14067,7 @@ new file mode 100644
 +    case Page::WheelAdvanced:return "ADVANCED STEERING";
 +    case Page::IndexResponse:return "INDEX STICK RESPONSE / XBOX REFERENCE";
 +    case Page::Navigation:return "RACE VISIBILITY";
-+    case Page::RacePanels:return "PRE-RACE / STAGE SCREEN PRESENTATION";
++    case Page::RacePanels:return "PRE-RACE / RESULTS PRESENTATION";
 +    case Page::Rear:return "REAR VIEW - ALL DRIVING CAMERAS";
 +    case Page::WheelPosition:return "COCKPIT WHEEL POSITION";
 +    case Page::Wheel:
@@ -13295,9 +14097,10 @@ new file mode 100644
 +  std::vector<std::string> rows() const {
 +    const auto &c = values.camera;
 +    if(physical_page(page)>=0)return physical_rows;
++    if(page==Page::SpatialMenu)return spatial_rows;
 +    switch (page) {
-+    case Page::Home:
-+      return {"CAMERA",
++    case Page::Home:{
++      std::vector<std::string> out{"CAMERA",
 +              "HUD",
 +              "COMFORT AND SCALE",
 +              "DISPLAY AND EFFECTS",
@@ -13306,7 +14109,7 @@ new file mode 100644
 +              "CONTROLS",
 +              "DIAGNOSTICS",
 +              "VIRTUAL STEERING WHEEL", "REAR VIEW - ALL CAMERAS",
-+              "RACE VISIBILITY", "COCKPIT / PER-CAR SAVES", "INDEX BINDINGS / CALIBRATION", "PHYSICAL WHEEL / PEDALS", "BACK TO GAME PAUSE"};
++              "RACE VISIBILITY", "COCKPIT / PER-CAR SAVES", "INDEX BINDINGS / CALIBRATION", "PHYSICAL WHEEL / PEDALS", "BACK TO GAME PAUSE"};if(spatial_available)out.insert(out.end()-1,"SPATIAL MENU CONTROLS");return out;}
 +    case Page::Navigation: {
 +      const auto& n=values.navigation;
 +      return {std::string("COURSE ARROWS: ")+on(n.course),std::string("FINISH / CHECKPOINTS: ")+on(n.finish),
@@ -13371,9 +14174,9 @@ new file mode 100644
 +              "GRIP AND HANDOVER COMFORT", "STEERING RESPONSE / PRESETS", "STEERING: "+steering_status,"INDEX STICK RESPONSE / PRESETS", "BACK"};
 +    case Page::Rear:return {std::string("REAR VIEW: ")+on(values.rear_enabled!=0),"RIGHT: "+metres(values.rear_right_cm),"HEIGHT: "+metres(values.rear_height_cm),"FORWARD: "+metres(values.rear_forward_cm),"WIDTH: "+metres(values.rear_width_cm),"HEIGHT: "+metres(values.rear_size_cm),"FIELD OF VIEW: "+std::to_string(values.rear_fov),std::string("MIRROR IMAGE: ")+on(values.rear_flip!=0),"STATUS: "+rear_status,
 +      std::string("ANCHOR: ")+std::array<const char*,3>{"AUTO SEAT / CAMERA","CAR","CAMERA"}[values.rear_anchor],
-+      "CAMERA RIGHT: "+metres(values.rear_camera_right_cm),"CAMERA HEIGHT: "+metres(values.rear_camera_height_cm),"CAMERA DISTANCE: "+metres(values.rear_camera_forward_cm),"PLACE / DRAG MIRROR IN HUD EDITOR","BACK"};
++      "CAMERA RIGHT: "+metres(values.rear_camera_right_cm),"CAMERA HEIGHT: "+metres(values.rear_camera_height_cm),"CAMERA DISTANCE: "+metres(values.rear_camera_forward_cm),"PLACE / DRAG MIRROR IN HUD EDITOR","RECOVER MIRROR IN FRONT OF HEAD","BACK"};
 +    case Page::WheelPosition:return {"RIGHT: "+metres(values.wheel_right_cm),"HEIGHT: "+metres(values.wheel_height_cm),"FORWARD: "+metres(values.wheel_forward_cm),"RADIUS: "+metres(values.wheel_radius_cm),"TILT: "+std::to_string(values.wheel_tilt)+" DEG","SAVE WHEEL FOR THIS CAR","ESTIMATE FROM THIS CAR SEAT","CAR: "+car_status,"MOUNT: "+wheel_status,"ADJUST WHILE PAUSED / RELEASE GRIPS","BACK"};
-+    case Page::RacePanels:return {std::string("SPATIAL RACE SCREENS: ")+on(values.race_panels),std::string("NEW COCKPIT PANEL ANCHOR: ")+(values.race_panel_car?"CAR":"HEAD"),std::string("HIDE SOLID BLACK EDGE BARS: ")+on(values.race_hide_bars),"SELECT SCREEN / POSITION / DRAG","RESET THIS SCREEN TO NEW DEFAULTS","Y / LEFT STICK CLICK OPENS VR SETTINGS AT RACE PROMPT","BACK"};
++    case Page::RacePanels:return {std::string("SPATIAL RACE SCREENS: ")+on(values.race_panels),std::string("NEW COCKPIT PANEL ANCHOR: ")+(values.race_panel_car?"CAR":"HEAD"),std::string("HIDE SOLID BLACK EDGE BARS: ")+on(values.race_hide_bars),"SELECT SCREEN / POSITION / DRAG","RESET THIS SCREEN TO NEW DEFAULTS",std::string("RESULTS: ")+(values.results_mode?"CAR ANCHOR + NEAR-CAR SEAT VIEW":"HEADSET ANCHOR / NATIVE END VIEW"),"RESULTS DISTANCE: "+metres(values.results_distance_cm),"RESULTS WIDTH: "+metres(values.results_width_cm),"Y / LEFT STICK CLICK OPENS VR SETTINGS AT RACE PROMPT","BACK"};
 +    case Page::Panel:
 +      return {"DISTANCE: " + metres(values.panel_distance_cm),
 +              "WIDTH: " + metres(values.panel_width_cm),
@@ -13472,8 +14275,8 @@ new file mode 100644
 +      case 11:page=Page::CockpitSetup;break;
 +      case 12:page=Page::IndexBindings;break;
 +      case 13:page=Page::Physical;break;
-+      case 14:
-+        return Action::Close;
++      case 14:if(spatial_available){page=Page::SpatialMenu;break;}return Action::Close;
++      case 15:return Action::Close;
 +      }
 +      selected = 0;
 +      return Action::None;
@@ -13483,6 +14286,7 @@ new file mode 100644
 +        return back();
 +      return Action::None;
 +    }
++    if(page==Page::SpatialMenu)return Action::SpatialInput;
 +    if(physical_page(page)>=0){if(page==Page::Physical&&(event&xrinput::Confirm)){if(selected==2){page=Page::PhysicalDevices;selected=0;return Action::None;}if(selected==3){page=Page::PhysicalCal;selected=0;return Action::None;}if(selected==4){page=Page::PhysicalTune;selected=0;return Action::None;}if(selected==5){page=Page::PhysicalButtons;selected=0;return Action::None;}}return Action::PhysicalInput;}
 +    if(page==Page::HudElements){
 +      if(selected==11)return event&xrinput::Confirm?Action::SaveHud:Action::None;
@@ -13666,9 +14470,10 @@ new file mode 100644
 +      else if(selected==9)values.wheel_learned_defaults=reset?1:1-values.wheel_learned_defaults;
 +      else return Action::None;
 +    }
-+    if(page==Page::RacePanels){if(selected==0)values.race_panels=reset?1:1-values.race_panels;else if(selected==1)values.race_panel_car=reset?1:1-values.race_panel_car;else if(selected==2)values.race_hide_bars=reset?0:1-values.race_hide_bars;else if(selected==3)return Action::SelectRacePanel;else if(selected==4)return Action::ResetRacePanel;else return Action::None;return Action::Changed;}
++    if(page==Page::RacePanels){if(selected==0)values.race_panels=reset?1:1-values.race_panels;else if(selected==1)values.race_panel_car=reset?1:1-values.race_panel_car;else if(selected==2)values.race_hide_bars=reset?0:1-values.race_hide_bars;else if(selected==3)return Action::SelectRacePanel;else if(selected==4)return Action::ResetRacePanel;else if(selected==5)values.results_mode=reset?0:1-values.results_mode;else if(selected==6)values.results_distance_cm=reset?225:std::clamp(values.results_distance_cm+5*delta,150,500);else if(selected==7)values.results_width_cm=reset?300:std::clamp(values.results_width_cm+5*delta,75,350);else return Action::None;return Action::Changed;}
 +    if(page==Page::Rear){
 +      if(selected==13)return Action::SelectRear;
++      if(selected==14)return event&xrinput::Confirm?Action::RecoverRear:Action::None;
 +      if(selected==0)values.rear_enabled=reset?0:1-values.rear_enabled;
 +      else if(selected==7)values.rear_flip=reset?1:1-values.rear_flip;
 +      else if(selected==9)values.rear_anchor=reset?0:(values.rear_anchor+delta+3)%3;
@@ -13767,6 +14572,9 @@ new file mode 100644
 +      else if(key=="rear_camera_right_cm")next.rear_camera_right_cm=n;
 +      else if(key=="rear_camera_height_cm")next.rear_camera_height_cm=n;
 +      else if(key=="rear_camera_forward_cm")next.rear_camera_forward_cm=n;
++      else if(key=="results_mode")next.results_mode=n;
++      else if(key=="results_distance_cm")next.results_distance_cm=n;
++      else if(key=="results_width_cm")next.results_width_cm=n;
 +      else if(key=="race_panels")next.race_panels=n;
 +      else if(key=="race_panel_car")next.race_panel_car=n;
 +      else if(key=="race_hide_bars")next.race_hide_bars=n;
@@ -13855,7 +14663,7 @@ new file mode 100644
 +      } else
 +        throw std::runtime_error("Unknown settings key");
 +    }
-+    if (!input.eof() || (version != 1 && version != 2 && version != 3 && version != 4 && version != 5 && version != 6 && version != 7 && version != 8 && version != 9 && version != 10 && version != 11 && version != 12 && version != 13 && version != 14) || !next.valid())
++    if (!input.eof() || (version != 1 && version != 2 && version != 3 && version != 4 && version != 5 && version != 6 && version != 7 && version != 8 && version != 9 && version != 10 && version != 11 && version != 12 && version != 13 && version != 14 && version != 15) || !next.valid())
 +      throw std::runtime_error("Unsupported VR settings");
 +    if(version<8){next.wheel_gain=100;next.wheel_curve=100;next.wheel_min_output=0;next.wheel_limit=100;next.wheel_onehand_gain=100;next.wheel_antiwindup=0;next.wheel_invert=0;next.wheel_opacity=50;}
 +    if(version<9){next.index_bindings=xrinput::Bindings::legacy();next.wheel_left_gain=next.wheel_right_gain=100;}
@@ -13876,11 +14684,12 @@ new file mode 100644
 +    if (!load(own, existing, error))
 +      throw std::runtime_error("Existing unknown settings preserved");
 +    std::ostringstream ini;
-+    ini << "version 14\nworld_percent " << v.world_percent << "\nnear_cm "
++    ini << "version 15\nworld_percent " << v.world_percent << "\nnear_cm "
 +        << v.near_cm << "\npanel_distance_cm " << v.panel_distance_cm
 +        << "\npanel_width_cm " << v.panel_width_cm << "\npanel_height_cm "
 +        << v.panel_height_cm << "\nmirror " << v.mirror << "\n";
 +    ini << "race_panels "<<v.race_panels<<"\nrace_panel_car "<<v.race_panel_car<<"\nrace_hide_bars "<<v.race_hide_bars<<"\n";
++    ini << "results_mode "<<v.results_mode<<"\nresults_distance_cm "<<v.results_distance_cm<<"\nresults_width_cm "<<v.results_width_cm<<"\n";
 +    ini << "rear_anchor "<<v.rear_anchor<<"\nrear_camera_right_cm "<<v.rear_camera_right_cm<<"\nrear_camera_height_cm "<<v.rear_camera_height_cm<<"\nrear_camera_forward_cm "<<v.rear_camera_forward_cm<<"\n";
 +    ini << "wheel_grip_sensor "<<v.wheel_grip_sensor<<"\n";
 +    ini << "wheel_force_press "<<v.wheel_force_press<<"\n";
@@ -14194,6 +15003,72 @@ new file mode 100644
 +    return name==normalized(configured.filename())||name==L"camera-settings.json"||name==L"spatial-hud-settings.json"||name==L"vr-settings.ini"||name==L"car-camera-profiles.txt"||name==L"wheel-profiles.txt"||name==L"hud-layouts-scoped.txt";
 +}
 +}
+diff --git a/src/b3replay/xr_results_panel.h b/src/b3replay/xr_results_panel.h
+new file mode 100644
+--- /dev/null
++++ b/src/b3replay/xr_results_panel.h
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++#include "b3gfx/xr_frame.h"
++#include <algorithm>
++#include "capture.h"
++#include "xr_hud.h"
++#include "xr_car_camera.h"
++namespace b3replay::xrresults {
++// HRV1=1 identifies a finished native race with its results/replay page offered.
++// Never guess from camera mode or a previously driven stage (retries reuse stages).
++inline bool active(unsigned replay,bool mod_menu,bool editor,bool photo=false) {
++    return replay==1 && !mod_menu && !editor && !photo;
++}
++// The release host's current CB3Score capture is independent of optional HRV1 replay hooks.
++inline bool finished_score(const ScoreState& score){return score.valid&&score.state==3&&score.finish>=1&&score.finish<=4;}
++inline bool active(const Tick& tick,bool mod_menu,bool editor,bool photo=false){
++    if(mod_menu||editor||photo||tick.replay==2)return false;
++    return tick.replay==1||finished_score(tick.score);
++}
++// Owner-selectable near-car mode: renderer-only mount before stereo preparation/culling.
++inline bool near_car_camera(const Camera& native,const Vehicle* player,const xrcamera::Settings& saved,float units,Camera& out){
++    auto seat=saved;seat.mode=xrcamera::Mode::Driver;return xrcamera::mount(native,player,seat,units,out);
++}
++// Project the already clipped native screen once per eye. No simulation, HUD-save or input changes.
++inline bool car_panel(const Camera& seat,float units,float width,float aspect,float distance,
++                      const std::array<xrhud::M,2>& views,const std::vector<b3gfx::DrawItem>& source,
++                      std::array<std::vector<b3gfx::DrawItem>,2>& output){
++    if(!seat.valid||!std::isfinite(units)||units<=0||!std::isfinite(width)||width<.75f||width>3.5f||!std::isfinite(aspect)||aspect<.25f||aspect>2||!std::isfinite(distance)||distance<1.5f||distance>5)return false;
++    auto world=xrhud::anchor(seat.m);if(!xrhud::world_affine(world))return false;
++    for(int col=0;col<3;++col)for(int row=0;row<3;++row)world[col*4+row]*=units;
++    auto plane=xrhud::identity();plane[0]=width*.5f;plane[5]=width*aspect*.5f;plane[10]=0;plane[14]=-distance;
++    world=xrhud::mul(world,plane);std::array<std::vector<b3gfx::DrawItem>,2> next;
++    for(const auto& item:source)if(!item.overlay)return false;
++    for(unsigned eye=0;eye<2;++eye){
++        for(float f:views[eye])if(!std::isfinite(f))return false;
++        const auto projection=xrhud::mul(views[eye],world);next[eye].reserve(source.size());
++        for(const auto& item:source){auto copy=item;xrhud::M model{};std::copy_n(item.model,16,model.begin());for(float f:model)if(!std::isfinite(f))return false;
++            const auto result=xrhud::mul(projection,model);for(float f:result)if(!std::isfinite(f))return false;
++            std::copy(result.begin(),result.end(),copy.model);std::fill(std::begin(copy.scissor),std::end(copy.scissor),0.f);copy.overlay_ztest=copy.overlay_zwrite=false;next[eye].push_back(copy);
++        }
++    }
++    output=std::move(next);return true;
++}
++// Complete native screen: deliberately independent of saved per-element/car HUD layouts.
++// Tracking loss retains a centred recenter-relative panel instead of hiding the results.
++inline bool place(const b3gfx::xr::Pose& head,float aspect,float distance,b3gfx::xr::PanelLayout& out) {
++    b3gfx::xr::PanelLayout next;next.visible=true;next.x=next.height=0;
++    next.width=3;next.distance=std::isfinite(distance)?std::clamp(distance,.5f,5.f):2.5f;
++    next.aspect=std::isfinite(aspect)?std::clamp(aspect,.25f,2.f):.75f;
++    next.free_pose=true;next.local_pose=head;
++    if(next.valid()) {
++        const auto& q=head.orientation;const float d=next.distance;
++        // Rotate (0,0,-distance) by the tracked head quaternion.
++        next.local_pose.position[0]-=2*d*(q[0]*q[2]+q[3]*q[1]);
++        next.local_pose.position[1]-=2*d*(q[1]*q[2]-q[3]*q[0]);
++        next.local_pose.position[2]-=d*(1-2*(q[0]*q[0]+q[1]*q[1]));
++        if(next.valid()){out=next;return true;}
++    }
++    next.free_pose=false;out=next;return false;
++}
++} // namespace b3replay::xrresults
 diff --git a/src/b3replay/xr_steering.h b/src/b3replay/xr_steering.h
 new file mode 100644
 --- /dev/null
