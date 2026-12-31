@@ -1,0 +1,42 @@
+{
+  "files": {
+    "LICENSES/FSR1-MIT.txt": "9d8229366de48a9838627da2252d5948e0740586c9478f230c08702c520a02db",
+    "LICENSES/GCC-runtime.txt": "90077ba306ee9d8ed966cab1b4abd69b6e728acf08777283cc50283cd9503fa6",
+    "LICENSES/Khronos-headers-MIT.txt": "fb20bc3f33bec21e53df0004824f05e94ba47b6045476fac85b6dd24c1ca9f7f",
+    "LICENSES/Khronos-platform-MIT.txt": "e3d6f2718b8ea675c4ec58d6c79512d9100f4d461e23948a305315be075dfb93",
+    "LICENSES/Lua.txt": "ae558e6b703b395c7837e73f3f74f99c132ba0553401579589f6cc33a11ddbc3",
+    "LICENSES/Native-MIT.txt": "43fe62669b3d762a78c316817bcd79b5a6febbf2a5686652e9d5be1ad26f94b5",
+    "LICENSES/Native-scope.md": "79cce1920ff394fa78804781908f96cfb04ca010cd7c31d89036f26092f44b11",
+    "LICENSES/SDL-hidapi-LICENSE-bsd.txt": "b1a506483de4fc32a73568370aa248bf6c5f820b5e2891ca3f29b8844ea6bf33",
+    "LICENSES/SDL-hidapi-LICENSE-orig.txt": "2a594f88505cd994559bba97b6ca6f81601536f36d980af51e312c8ba2d282e1",
+    "LICENSES/SDL-hidapi-LICENSE.txt": "ece65294d852f2f32a291ed1c2b6cddd57a5630e37626aa02c80cd62eed6f222",
+    "LICENSES/SDL-yuv2rgb-LICENSE": "577769384d44f033ec1ccc28393f25055981fc3aecfeab87c8ed44810473277d",
+    "LICENSES/SDL3.txt": "f4c406cd23df8e2ea3e8bb1af62f15cb6b2439e4e5385828cf90301baea4d944",
+    "LICENSES/VR-MIT.txt": "976be047448d2470918d77cad3c0f906f84fd8ed6f121502f541b7caf3a3e515",
+    "LICENSES/dr_libs-LICENSE.txt": "e60fcd0ef4f34e579503dc827a71cc5dd5dc8dd904327feee46b641dc48ed4c8",
+    "LICENSES/libchdr-LICENSE.txt": "5838e1d0c13f30d20045e27c6c434e1851497c7ee56e7a13b5ca1e08abc9ce40",
+    "LICENSES/lzma-LICENSE.txt": "c1b2ee395989ad41c5c96c897450ccbbd7068b8dfff60b7483cecc55aaca1a4b",
+    "LICENSES/minimp3-LICENSE.txt": "37d221dad650da43700fa36f73565feacc7aa095bfb18dec5823c031cab5145f",
+    "LICENSES/miniz-LICENSE.txt": "eab874c3d002193cd54be940634cbc5997d731e8d639a09b43c5b250f72c736a",
+    "LICENSES/stb_vorbis-LICENSE.txt": "a6b1e5507d987a462032cd54a70fd4e0eae534ac8d7b7573162d6f4612884c9c",
+    "LICENSES/zlib-LICENSE.txt": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2",
+    "LICENSES/zstd-LICENSE.txt": "d3baadc2e1dd7a7e0b483633e6b39743c16a16f28d696baff507fcd451f3d4ad",
+    "data/driver-profiles.txt": "ea984a37f7864328e3a4e773c60fccab1cd4819bc82aafcbfbae5df4fea34e05",
+    "defaults/camera-settings.json": "fd86e1bed59acd0a1c50a6b6ba35f76a7e69c1028b409b1709d7162ecb5ece3b",
+    "defaults/spatial-hud-settings.json": "be729e715cd1ab6fb12930aba0d2b86268809e0b69676fe149f39588ac2dd8f6",
+    "defaults/vr-settings.ini": "ae02b7c9a0bfba41e93ffadbcd30e6d6d7f9b51f4e15148d2745c6618923643d",
+    "libSDL3.so.0": "095aecb19863aa9b3d52505ecb72e7089e2aedb135c151b310c39104ca196f96",
+    "libb3render.so": "6e5cc96e0633b072c2177a9c52cec1bdf4cd6a3bebfa1df06833c2720e61b5a0"
+  },
+  "system": [
+    "libc.so.6",
+    "libdl.so.2",
+    "libgcc_s.so.1",
+    "libm.so.6",
+    "libpthread.so.0",
+    "librt.so.1",
+    "libstdc++.so.6",
+    "libz.so.1"
+  ],
+  "version": "P210"
+}
